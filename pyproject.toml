@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "brighttodo"
+version = "0.1.0"
+description = "BrightToDo — командная доска задач"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi==0.168.1",
+    "uvicorn==0.57.0",
+    "jinja2==3.1.6",
+]
+
+[project.optional-dependencies]
+dev = [
+    "httpx==0.29.0",
+    "pytest==9.2.0",
+    "ruff==0.17.7",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+exclude = [".venv", "devkit"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
