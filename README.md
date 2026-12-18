@@ -1,5 +1,7 @@
 # BrightToDo
 
+[![CI](https://github.com/Payzinn/BrightToDo/actions/workflows/ci.yml/badge.svg)](https://github.com/Payzinn/BrightToDo/actions/workflows/ci.yml)
+
 BrightToDo — веб-приложение для совместного управления задачами. В дальнейшем оно позволит командам создавать компании и приглашать участников, вести проекты и доски, управлять задачами и синхронизировать изменения в реальном времени.
 
 Сейчас реализованы регистрация и вход в аккаунт, личный кабинет, компании, участники, роли и разрешения, приглашения по одноразовым ссылкам, передача владения и удаление компании. Проекты, задачи и WebSocket появятся позже.
@@ -157,17 +159,32 @@ python -m app.modules.auth.cleanup
 
 Команда удаляет записи `user_sessions` с истекшим `expires_at` и выводит их количество. Ограничение частоты попыток входа хранится в памяти процесса: оно действует в пределах одного процесса и ограничено по числу записей с очисткой устаревших. Для нескольких процессов потребуется общее хранилище.
 
+## Автоматические проверки
+
+В репозитории настроен GitHub Actions workflow `.github/workflows/ci.yml`. При push в `master`, `feat/**`, `fix/**`, pull request в `master` и ручном запуске (`workflow_dispatch`) на Ubuntu 24.04 проверяются Python 3.11 и 3.15 на настоящей PostgreSQL 17, запущенной через `compose.yaml`:
+
+- валидация Docker Compose, запуск PostgreSQL, healthcheck, создание основной и тестовой баз, повторный запуск с сохранением данных;
+- миграции Alembic (`upgrade head`, `current`, `check`, `downgrade base`, повторный `upgrade head`) на отдельной временной базе;
+- `ruff check`, `ruff format --check`, `pip check`;
+- полный набор тестов `pytest -q -W error`;
+- HTTP smoke-тест приложения через Uvicorn.
+
+Устаревшие запуски одной ветки отменяются через `concurrency`. Workflow имеет только разрешение `contents: read` и не публикует приложение.
+
 ## Тесты и проверки
 
-Убедитесь, что PostgreSQL запущен и явно заданы переменные окружения. `TEST_DATABASE_URL` обязателен: тесты не используют адрес по умолчанию и работают только с отдельной локальной базой, имя которой оканчивается на `_test`. Переменная `TEST_DATABASE_ALLOW_RESET=1` явно разрешает пересоздание схемы `public` в этой тестовой базе. Для проверок интерфейса и главной страницы также задайте `DATABASE_URL`:
+Локально проверки можно выполнить так же, как в CI. Убедитесь, что PostgreSQL запущен и явно заданы переменные окружения. `TEST_DATABASE_URL` обязателен: тесты не используют адрес по умолчанию и работают только с отдельной локальной базой, имя которой оканчивается на `_test`. Переменная `TEST_DATABASE_ALLOW_RESET=1` явно разрешает пересоздание схемы `public` в этой тестовой базе. Для проверок интерфейса и главной страницы также задайте `DATABASE_URL`:
 
 ```powershell
+python -m pip install -e ".[dev]"
+python -m pip check
 $env:DATABASE_URL = "postgresql+psycopg://brighttodo:change_me@127.0.0.1:5432/brighttodo"
 $env:TEST_DATABASE_URL = "postgresql+psycopg://brighttodo:change_me@127.0.0.1:5432/brighttodo_test"
 $env:TEST_DATABASE_ALLOW_RESET = "1"
 python -m pytest -q -W error
 python -m ruff check .
 python -m ruff format --check .
-python -m pip check
+python -m alembic upgrade head
+python -m alembic current
 python -m alembic check
 ```

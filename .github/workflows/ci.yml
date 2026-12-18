@@ -1,0 +1,284 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+      - "feat/**"
+      - "fix/**"
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.15"]
+    env:
+      APP_ENV: testing
+      SESSION_COOKIE_SECURE: "false"
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install -e ".[dev]"
+
+      - name: Check installed dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip check
+
+      - name: Prepare isolated CI environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          postgres_password="$(python -c 'import secrets; print(secrets.token_hex(16))')"
+          csrf_secret="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          compose_suffix="$(printf '%s' '${{ matrix.python-version }}' | tr -d '.')"
+          {
+            echo "POSTGRES_USER=brighttodo"
+            echo "POSTGRES_PASSWORD=${postgres_password}"
+            echo "POSTGRES_DB=brighttodo"
+            echo "POSTGRES_TEST_DB=brighttodo_test"
+            echo "POSTGRES_PORT=55432"
+            echo "DATABASE_URL=postgresql+psycopg://brighttodo:${postgres_password}@127.0.0.1:55432/brighttodo"
+            echo "TEST_DATABASE_URL=postgresql+psycopg://brighttodo:${postgres_password}@127.0.0.1:55432/brighttodo_test"
+            echo "TEST_DATABASE_ALLOW_RESET=1"
+            echo "CSRF_SECRET=${csrf_secret}"
+            echo "MIGRATION_DB=brighttodo_ci_migrations"
+            echo "MIGRATION_DATABASE_URL=postgresql+psycopg://brighttodo:${postgres_password}@127.0.0.1:55432/brighttodo_ci_migrations"
+            echo "COMPOSE_PROJECT_NAME=brighttodo-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${compose_suffix}"
+          } >> "$GITHUB_ENV"
+
+      - name: Validate PostgreSQL with Docker Compose
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose() {
+            docker compose -p "$COMPOSE_PROJECT_NAME" "$@"
+          }
+          wait_for_postgres() {
+            local attempt container_id health
+            container_id="$(compose ps -q postgres)"
+            if [ -z "$container_id" ]; then
+              echo "Контейнер PostgreSQL не найден."
+              return 1
+            fi
+            for attempt in $(seq 1 30); do
+              health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container_id")"
+              if [ "$health" = "healthy" ] && compose exec -T postgres pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1; then
+                return 0
+              fi
+              sleep 2
+            done
+            echo "PostgreSQL не готов за 60 секунд (health=${health:-unknown})."
+            return 1
+          }
+          diagnose() {
+            local rc=$?
+            if [ "$rc" -ne 0 ]; then
+              set +e
+              echo "Проверка Docker Compose завершилась с ошибкой (код ${rc})."
+              compose ps
+              compose logs --tail=80 postgres
+              exit "$rc"
+            fi
+          }
+          trap diagnose EXIT
+
+          compose config --quiet
+          test -f scripts/postgres/init-test-db.sh
+          bash -n scripts/postgres/init-test-db.sh
+          compose up -d
+          wait_for_postgres
+
+          compose exec -T postgres pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+          compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT 1" | grep -qx 1
+          test_db_exists="$(compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT 1 FROM pg_database WHERE datname = '${POSTGRES_TEST_DB}'" | tr -d '[:space:]')"
+          if [ "$test_db_exists" != "1" ]; then
+            echo "Тестовая база ${POSTGRES_TEST_DB} не создана скриптом инициализации."
+            exit 1
+          fi
+          compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_TEST_DB" -tAc "SELECT 1" | grep -qx 1
+
+          compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE TABLE ci_persistence_check (id integer PRIMARY KEY, marker text NOT NULL);"
+          compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "INSERT INTO ci_persistence_check (id, marker) VALUES (1, 'kept');"
+          compose down
+          compose up -d
+          wait_for_postgres
+
+          marker="$(compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT marker FROM ci_persistence_check WHERE id = 1" | tr -d '[:space:]')"
+          if [ "$marker" != "kept" ]; then
+            echo "Данные не сохранились после повторного запуска контейнера."
+            exit 1
+          fi
+          test_db_after_restart="$(compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT 1 FROM pg_database WHERE datname = '${POSTGRES_TEST_DB}'" | tr -d '[:space:]')"
+          if [ "$test_db_after_restart" != "1" ]; then
+            echo "Тестовая база отсутствует после повторного запуска."
+            exit 1
+          fi
+          compose exec -T postgres psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "DROP TABLE ci_persistence_check;"
+
+      - name: Check migrations on temporary CI database
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose() {
+            docker compose -p "$COMPOSE_PROJECT_NAME" "$@"
+          }
+          compose exec -T postgres createdb -U "$POSTGRES_USER" "$MIGRATION_DB"
+          export DATABASE_URL="$MIGRATION_DATABASE_URL"
+          python -m alembic upgrade head
+          python -m alembic current
+          python -m alembic check
+          python -m alembic downgrade base
+          python -m alembic upgrade head
+          python -m alembic check
+          python - <<'PY'
+          import os
+
+          from sqlalchemy import create_engine, inspect
+
+          engine = create_engine(os.environ["DATABASE_URL"])
+          try:
+              tables = set(inspect(engine).get_table_names())
+              expected = {
+                  "alembic_version",
+                  "users",
+                  "user_sessions",
+                  "companies",
+                  "company_members",
+                  "company_roles",
+                  "company_role_permissions",
+                  "company_invitations",
+              }
+              missing = expected - tables
+              if missing:
+                  raise SystemExit(f"После миграций отсутствуют таблицы: {sorted(missing)}")
+          finally:
+              engine.dispose()
+          PY
+
+      - name: Check code quality
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m ruff check .
+          python -m ruff format --check .
+          python -m pip check
+
+      - name: Run tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pytest -q -W error
+
+      - name: Run HTTP smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          log_file="$(mktemp)"
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >"$log_file" 2>&1 &
+          server_pid=$!
+          cleanup() {
+            local rc=$?
+            set +e
+            if kill -0 "$server_pid" 2>/dev/null; then
+              kill "$server_pid" 2>/dev/null
+              wait "$server_pid" 2>/dev/null
+            fi
+            rm -f "$log_file"
+            exit "$rc"
+          }
+          trap cleanup EXIT
+
+          ready=0
+          for attempt in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8000/health; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              echo "Uvicorn завершился до готовности."
+              cat "$log_file"
+              exit 1
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "Uvicorn не стал готов за 30 секунд."
+            cat "$log_file"
+            exit 1
+          fi
+
+          python - <<'PY'
+          import json
+          import urllib.error
+          import urllib.request
+
+          base = "http://127.0.0.1:8000"
+
+
+          def get(path: str):
+              return urllib.request.urlopen(base + path, timeout=5)
+
+
+          with get("/health") as response:
+              assert response.status == 200
+              assert json.load(response) == {"status": "ok"}
+          with get("/") as response:
+              body = response.read().decode("utf-8")
+              assert response.status == 200
+              assert "BrightToDo" in body
+          for path in ("/login", "/register"):
+              with get(path) as response:
+                  assert response.status == 200
+          try:
+              get("/api/v1/users/me")
+          except urllib.error.HTTPError as error:
+              assert error.code == 401
+          else:
+              raise AssertionError("Ожидался HTTP 401 для гостя")
+          with get("/static/css/style.css") as response:
+              assert response.status == 200
+              assert "text/css" in response.headers.get("Content-Type", "")
+          with get("/static/js/main.js") as response:
+              assert response.status == 200
+              assert "javascript" in response.headers.get("Content-Type", "")
+          PY
+
+      - name: Remove isolated CI Compose environment
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "${COMPOSE_PROJECT_NAME:-}" ]; then
+            docker compose -p "$COMPOSE_PROJECT_NAME" down -v --remove-orphans
+          fi
