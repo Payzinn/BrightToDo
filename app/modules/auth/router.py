@@ -15,12 +15,19 @@ from app.core.templating import templates
 from app.db.session import get_session
 from app.modules.auth.csrf import (
     create_csrf_value,
+    create_session_csrf_value,
+    get_request_csrf_scope,
     get_valid_csrf_value,
     is_valid_csrf_submission,
     set_csrf_cookie,
 )
 from app.modules.auth.dependencies import CurrentUser, OptionalCurrentUser
-from app.modules.auth.schemas import LoginData, RegistrationData, UserResponse
+from app.modules.auth.schemas import (
+    DisplayNameUpdate,
+    LoginData,
+    RegistrationData,
+    UserResponse,
+)
 from app.modules.auth.service import (
     EmailAlreadyRegisteredError,
     LoginRateLimitedError,
@@ -28,6 +35,9 @@ from app.modules.auth.service import (
     logout_user,
     register_user,
 )
+from app.modules.companies.invitations import INVITATION_COOKIE_NAME
+from app.modules.companies.service import list_user_companies
+from app.modules.users.models import User
 
 router = APIRouter()
 
@@ -52,6 +62,11 @@ def _display_email(form: FormData) -> str:
     return email if len(email) <= 320 else ""
 
 
+def _display_name_value(form: FormData) -> str:
+    display_name = _form_string(form, "display_name")
+    return display_name if len(display_name) <= 50 else ""
+
+
 def _validation_messages(error: ValidationError) -> list[str]:
     messages: list[str] = []
     for item in error.errors():
@@ -74,7 +89,7 @@ def _render_page(
     csrf_value = None if force_new_csrf else get_valid_csrf_value(request)
     is_new_csrf = csrf_value is None
     if csrf_value is None:
-        csrf_value = create_csrf_value()
+        csrf_value = create_csrf_value(get_request_csrf_scope(request))
     page_context: dict[str, object] = {"csrf_token": csrf_value}
     if context:
         page_context.update(context)
@@ -90,11 +105,11 @@ def _render_page(
     return response
 
 
-def _redirect(url: str, *, rotate_csrf: bool = False) -> RedirectResponse:
+def _redirect(url: str, *, csrf_value: str | None = None) -> RedirectResponse:
     response = RedirectResponse(url=url, status_code=303)
     response.headers["Cache-Control"] = "no-store"
-    if rotate_csrf:
-        set_csrf_cookie(response, create_csrf_value())
+    if csrf_value is not None:
+        set_csrf_cookie(response, csrf_value)
     return response
 
 
@@ -165,25 +180,39 @@ async def register_submit(
                 "email": _form_string(form, "email"),
                 "password": _form_string(form, "password"),
                 "password_confirmation": _form_string(form, "password_confirmation"),
+                "display_name": _form_string(form, "display_name"),
             }
         )
     except ValidationError as error:
         return _render_page(
             request,
             "register.html",
-            context={"errors": _validation_messages(error), "email": _display_email(form)},
+            context={
+                "errors": _validation_messages(error),
+                "email": _display_email(form),
+                "display_name": _display_name_value(form),
+            },
             status_code=400,
         )
     try:
-        await register_user(db, email=data.email, password=data.password)
+        await register_user(
+            db,
+            email=data.email,
+            password=data.password,
+            display_name=data.display_name,
+        )
     except EmailAlreadyRegisteredError:
         return _render_page(
             request,
             "register.html",
-            context={"errors": [EMAIL_EXISTS_ERROR_MESSAGE], "email": data.email},
+            context={
+                "errors": [EMAIL_EXISTS_ERROR_MESSAGE],
+                "email": data.email,
+                "display_name": _display_name_value(form),
+            },
             status_code=409,
         )
-    return _redirect("/login?registered=1", rotate_csrf=True)
+    return _redirect("/login?registered=1", csrf_value=create_csrf_value())
 
 
 @router.get("/login", response_class=HTMLResponse)
@@ -193,6 +222,8 @@ async def login_page(request: Request, current_user: OptionalCurrentUser) -> Res
     context: dict[str, object] = {}
     if request.query_params.get("registered") == "1":
         context["success_message"] = REGISTER_SUCCESS_MESSAGE
+    if request.cookies.get(INVITATION_COOKIE_NAME):
+        context["invitation_pending"] = True
     return _render_page(request, "login.html", context=context)
 
 
@@ -240,7 +271,10 @@ async def login_submit(
             status_code=401,
         )
     _user, token = result
-    response = _redirect("/dashboard", rotate_csrf=True)
+    redirect_url = (
+        "/invitations/accept" if request.cookies.get(INVITATION_COOKIE_NAME) else "/dashboard"
+    )
+    response = _redirect(redirect_url, csrf_value=create_session_csrf_value(token))
     _set_session_cookie(response, token)
     return response
 
@@ -255,16 +289,107 @@ async def logout_submit(
         return _csrf_forbidden_response()
     raw_token = request.cookies.get(get_session_cookie_name())
     await logout_user(db, raw_token)
-    response = _redirect("/login", rotate_csrf=True)
+    response = _redirect("/login", csrf_value=create_csrf_value())
     _clear_session_cookie(response)
     return response
 
 
+DASHBOARD_SUCCESS_MESSAGES: dict[str, str] = {
+    "profile_updated": "Имя профиля обновлено.",
+    "left_company": "Вы вышли из компании.",
+    "company_deleted": "Компания удалена.",
+}
+
+
+async def _render_dashboard(
+    request: Request,
+    current_user: User,
+    db: AsyncSession,
+    *,
+    errors: list[str] | None = None,
+    status_code: int = 200,
+    force_new_csrf: bool = False,
+    display_name_value: str | None = None,
+) -> Response:
+    companies = await list_user_companies(db, current_user.id)
+    success_message = next(
+        (
+            message
+            for key, message in DASHBOARD_SUCCESS_MESSAGES.items()
+            if request.query_params.get(key) == "1"
+        ),
+        None,
+    )
+    context: dict[str, object] = {
+        "current_user": current_user,
+        "companies": companies,
+        "errors": errors or [],
+        "success_message": success_message,
+        "display_name_value": (
+            current_user.display_name or "" if display_name_value is None else display_name_value
+        ),
+    }
+    return _render_page(
+        request,
+        "dashboard.html",
+        context=context,
+        status_code=status_code,
+        force_new_csrf=force_new_csrf,
+    )
+
+
 @router.get("/dashboard", response_class=HTMLResponse)
-async def dashboard_page(request: Request, current_user: OptionalCurrentUser) -> Response:
+async def dashboard_page(
+    request: Request,
+    current_user: OptionalCurrentUser,
+    db: Annotated[AsyncSession, Depends(get_session)],
+) -> Response:
     if current_user is None:
         return _redirect("/login")
-    return _render_page(request, "dashboard.html", context={"current_user": current_user})
+    return await _render_dashboard(request, current_user, db)
+
+
+@router.post("/dashboard/profile")
+async def update_profile(
+    request: Request,
+    current_user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_session)],
+) -> Response:
+    form = await _read_form(request)
+    display_name_value = _display_name_value(form)
+    if not is_valid_csrf_submission(request, form.get("csrf_token")):
+        return await _render_dashboard(
+            request,
+            current_user,
+            db,
+            errors=[CSRF_ERROR_MESSAGE],
+            status_code=403,
+            force_new_csrf=True,
+            display_name_value=display_name_value,
+        )
+    try:
+        data = DisplayNameUpdate.model_validate(
+            {"display_name": _form_string(form, "display_name")}
+        )
+    except ValidationError as error:
+        return await _render_dashboard(
+            request,
+            current_user,
+            db,
+            errors=_validation_messages(error),
+            status_code=400,
+            display_name_value=display_name_value,
+        )
+    user = await db.get(User, current_user.id)
+    if user is None:
+        return _redirect("/login")
+    user.display_name = data.display_name
+    try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return _redirect("/dashboard?profile_updated=1")
 
 
 @router.get("/api/v1/users/me", response_model=UserResponse)

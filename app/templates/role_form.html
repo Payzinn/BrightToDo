@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+
+{% block title %}{% if role %}Изменение роли{% else %}Новая роль{% endif %} — BrightToDo{% endblock %}
+
+{% block content %}
+<main class="card card-form">
+    <div class="topbar"><a href="/companies/{{ company.id }}">← {{ company.name }}</a></div>
+    <p class="eyebrow">Роль</p>
+    <h1>{% if role %}Изменение роли{% else %}Новая роль{% endif %}</h1>
+
+    <form
+        class="form"
+        method="post"
+        action="{% if role %}/companies/{{ company.id }}/roles/{{ role.id }}{% else %}/companies/{{ company.id }}/roles{% endif %}"
+    >
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+        <div class="field">
+            <label for="role_name">Название роли</label>
+            {% if role and role.is_system %}
+                <input id="role_name" type="text" value="{{ role.name }}" readonly aria-readonly="true">
+                <p class="hint">Системную роль нельзя переименовать.</p>
+            {% else %}
+                <input
+                    id="role_name"
+                    name="name"
+                    type="text"
+                    maxlength="50"
+                    value="{{ form_name }}"
+                    required
+                >
+            {% endif %}
+        </div>
+
+        <fieldset class="permission-groups">
+            <legend>Разрешения</legend>
+            {% for group in permission_groups %}
+                <div class="permission-group">
+                    <h3>{{ group.title }}</h3>
+                    <div class="checkbox-list">
+                        {% for definition in group.permissions %}
+                            {% set key = definition.key.value %}
+                            <label class="checkbox">
+                                <input
+                                    type="checkbox"
+                                    name="permissions"
+                                    value="{{ key }}"
+                                    {% if key in selected_permissions %}checked{% endif %}
+                                >
+                                <span>
+                                    <strong>{{ definition.label }}</strong>
+                                    <span class="hint">{{ definition.description }}</span>
+                                </span>
+                            </label>
+                        {% endfor %}
+                    </div>
+                </div>
+            {% endfor %}
+        </fieldset>
+
+        <div class="actions">
+            <button class="button" type="submit">Сохранить роль</button>
+            <a class="button button-secondary" href="/companies/{{ company.id }}">Отмена</a>
+        </div>
+    </form>
+</main>
+{% endblock %}

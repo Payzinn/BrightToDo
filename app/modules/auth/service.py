@@ -48,10 +48,20 @@ def is_email_unique_violation(error: IntegrityError) -> bool:
     return sqlstate == POSTGRES_UNIQUE_VIOLATION and constraint_name == EMAIL_UNIQUE_CONSTRAINT
 
 
-async def register_user(db: AsyncSession, *, email: str, password: str) -> User:
+async def register_user(
+    db: AsyncSession,
+    *,
+    email: str,
+    password: str,
+    display_name: str | None = None,
+) -> User:
     normalized_email = normalize_email(email)
     password_hash = await asyncio.to_thread(hash_password, password)
-    user = User(email=normalized_email, password_hash=password_hash)
+    user = User(
+        email=normalized_email,
+        password_hash=password_hash,
+        display_name=display_name,
+    )
     db.add(user)
     try:
         await db.commit()

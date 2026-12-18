@@ -441,7 +441,7 @@ def test_login_success_creates_server_session_and_cookie(auth_database: str, run
             assert me.status_code == 200
             assert me.headers["cache-control"] == "no-store"
             payload = me.json()
-            assert set(payload) == {"id", "email", "created_at"}
+            assert set(payload) == {"id", "email", "display_name", "created_at"}
             assert payload["id"] == str(user.id)
             assert payload["email"] == "login.user@example.com"
             assert "password_hash" not in me.text
@@ -913,8 +913,10 @@ def test_dashboard_executes_single_database_query(auth_database: str, run_async)
             finally:
                 event.remove(engine.sync_engine, "before_cursor_execute", before_cursor_execute)
             assert response.status_code == 200
-            assert len(statements) == 1
-            assert "user_sessions" in statements[0].lower()
+            assert len(statements) == 2
+            combined = " ".join(statements).lower()
+            assert "user_sessions" in combined
+            assert "companies" in combined
 
     run_async(scenario())
 
@@ -1036,6 +1038,79 @@ def test_is_email_unique_violation_checks_constraint() -> None:
     assert is_email_unique_violation(not_unique) is False
 
 
+def test_csrf_token_is_bound_to_server_session_and_rotates(
+    auth_database: str,
+    run_async,
+) -> None:
+    async def scenario() -> None:
+        user = await _create_user(auth_database)
+        async with _client() as first, _client() as second:
+            first_login = await _login(first, email=VALID_EMAIL, password=VALID_PASSWORD)
+            second_login = await _login(second, email=VALID_EMAIL, password=VALID_PASSWORD)
+            assert first_login.status_code == 303
+            assert second_login.status_code == 303
+            first_token = _session_token(first_login)
+            second_token = _session_token(second_login)
+            assert first_token != second_token
+            first_dashboard = await first.get("/dashboard")
+            second_dashboard = await second.get("/dashboard")
+            assert first_dashboard.status_code == 200
+            assert second_dashboard.status_code == 200
+            first_csrf = _csrf_from_html(first_dashboard)
+            second_csrf = _csrf_from_html(second_dashboard)
+            assert first_csrf != second_csrf
+
+            wrong_cookie = await second.post(
+                "/logout",
+                data={"csrf_token": first_csrf},
+            )
+            assert wrong_cookie.status_code == 403
+
+            async with _client() as forged:
+                mixed_headers = {
+                    "Cookie": (
+                        f"{SESSION_COOKIE_NAME}={second_token}; {CSRF_COOKIE_NAME}={first_csrf}"
+                    )
+                }
+                mixed = await forged.post(
+                    "/logout",
+                    data={"csrf_token": first_csrf},
+                    headers=mixed_headers,
+                )
+                assert mixed.status_code == 403
+            assert len(await _sessions(auth_database, user.id)) == 2
+
+            valid_logout = await second.post(
+                "/logout",
+                data={"csrf_token": second_csrf},
+            )
+            assert valid_logout.status_code == 303
+            assert len(await _sessions(auth_database, user.id)) == 1
+
+        async with _client() as client:
+            login_page = await client.get("/login")
+            guest_csrf = _csrf_from_html(login_page)
+            login_response = await _login(
+                client,
+                email=VALID_EMAIL,
+                password=VALID_PASSWORD,
+                csrf_token=guest_csrf,
+            )
+            assert login_response.status_code == 303
+            dashboard = await client.get("/dashboard")
+            assert dashboard.status_code == 200
+            bound_csrf = _csrf_from_html(dashboard)
+            assert bound_csrf != guest_csrf
+            logout_response = await _logout(client, bound_csrf)
+            assert logout_response.status_code == 303
+            logout_page = await client.get("/login")
+            assert logout_page.status_code == 200
+            new_guest_csrf = _csrf_from_html(logout_page)
+            assert new_guest_csrf != bound_csrf
+
+    run_async(scenario())
+
+
 def test_full_user_scenario(auth_database: str, run_async) -> None:
     email = "full.scenario@example.com"
     password = "Полный сценарий 12345"
@@ -1069,7 +1144,7 @@ def test_full_user_scenario(auth_database: str, run_async) -> None:
             me = await client.get("/api/v1/users/me")
             assert me.status_code == 200
             assert me.json()["email"] == email
-            assert set(me.json()) == {"id", "email", "created_at"}
+            assert set(me.json()) == {"id", "email", "display_name", "created_at"}
 
             logout_response = await _logout(client, logout_csrf)
             assert logout_response.status_code == 303

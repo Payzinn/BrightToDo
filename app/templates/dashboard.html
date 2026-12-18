@@ -7,10 +7,72 @@
     <p class="eyebrow">Личный кабинет</p>
     <h1>BrightToDo</h1>
 
-    <div class="account">
-        <p class="account-label">Вы вошли как</p>
-        <p class="account-email">{{ current_user.email }}</p>
-    </div>
+    {% if success_message %}
+        <div class="alert alert-success" role="status">{{ success_message }}</div>
+    {% endif %}
+
+    {% if errors %}
+        <div class="alert alert-error" role="alert">
+            <ul>
+                {% for error in errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    <section class="section">
+        <h2>Профиль</h2>
+        <dl class="details">
+            <dt>Отображаемое имя</dt>
+            <dd>{{ current_user.display_name or "Не указано" }}</dd>
+            <dt>Email</dt>
+            <dd>{{ current_user.email }}</dd>
+        </dl>
+        <form class="form form-compact" method="post" action="/dashboard/profile">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <div class="field">
+                <label for="display_name">Изменить имя</label>
+                <input
+                    id="display_name"
+                    name="display_name"
+                    type="text"
+                    maxlength="50"
+                    autocomplete="name"
+                    value="{{ display_name_value }}"
+                    placeholder="Как вас показывать другим участникам"
+                    required
+                >
+            </div>
+            <button class="button" type="submit">Сохранить имя</button>
+        </form>
+    </section>
+
+    <section class="section">
+        <div class="section-header">
+            <h2>Компании</h2>
+            <a class="button button-secondary" href="/companies/new">Создать компанию</a>
+        </div>
+        {% if companies %}
+            <ul class="item-list">
+                {% for company in companies %}
+                    <li class="item-row">
+                        <div>
+                            <div class="item-title">{{ company.name }}</div>
+                            <div class="muted">
+                                Роль: {{ company.role_name }}{% if company.is_owner %} · владелец{% endif %}
+                            </div>
+                        </div>
+                        <a class="button button-secondary button-small" href="/companies/{{ company.id }}">
+                            Открыть
+                        </a>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p class="muted">Вы пока не состоите ни в одной компании.</p>
+        {% endif %}
+    </section>
 
     <form class="logout-form" method="post" action="/logout">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

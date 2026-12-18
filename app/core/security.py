@@ -17,6 +17,8 @@ _password_hasher = PasswordHasher(
 
 SESSION_TOKEN_BYTES = 32
 CSRF_TOKEN_BYTES = 32
+MAX_SESSION_TOKEN_LENGTH = 256
+CSRF_TOKEN_SCOPE_PREFIX = "brighttodo-csrf"
 
 
 def hash_password(password: str) -> str:
@@ -46,19 +48,25 @@ def generate_csrf_token() -> str:
     return secrets.token_urlsafe(CSRF_TOKEN_BYTES)
 
 
-def sign_csrf_token(token: str, secret: bytes) -> str:
-    signature = hmac.new(secret, token.encode("utf-8"), hashlib.sha256).digest()
+def sign_csrf_token(token: str, secret: bytes, *, scope: str = "guest") -> str:
+    message = f"{CSRF_TOKEN_SCOPE_PREFIX}:{scope}:{token}".encode()
+    signature = hmac.new(secret, message, hashlib.sha256).digest()
     encoded = base64.urlsafe_b64encode(signature).rstrip(b"=").decode("ascii")
     return f"{token}.{encoded}"
 
 
-def verify_signed_csrf_token(value: str, secret: bytes) -> str | None:
+def verify_signed_csrf_token(
+    value: str,
+    secret: bytes,
+    *,
+    scope: str = "guest",
+) -> str | None:
     if not value or len(value) > 256 or value.count(".") != 1:
         return None
     token, _signature = value.split(".", 1)
     if not token:
         return None
-    expected = sign_csrf_token(token, secret)
+    expected = sign_csrf_token(token, secret, scope=scope)
     if not hmac.compare_digest(expected.encode("ascii"), value.encode("utf-8")):
         return None
     return token

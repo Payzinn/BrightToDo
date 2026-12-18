@@ -1,7 +1,7 @@
 import asyncio
 import sys
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
@@ -9,7 +9,7 @@ import httpx
 import pytest
 from alembic.config import Config
 from fastapi import Depends, FastAPI
-from sqlalchemy import String, inspect, select, text
+from sqlalchemy import String, inspect, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
@@ -117,11 +117,10 @@ async def _insert_duplicate_email(database_url: str, variant: str) -> None:
 
 async def _count_users(database_url: str) -> int:
     engine = create_async_engine(database_url)
-    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
     try:
-        async with session_factory() as session:
-            result = await session.execute(select(User))
-            return len(result.scalars().all())
+        async with engine.connect() as connection:
+            result = await connection.execute(text("SELECT count(*) FROM users"))
+            return int(result.scalar_one())
     finally:
         await engine.dispose()
 
@@ -238,7 +237,7 @@ def test_migration_upgrade_creates_users_table(
 
     assert isinstance(tables, list)
     assert {"alembic_version", "users"}.issubset(tables)
-    assert set(columns) == {"id", "email", "password_hash", "created_at"}
+    assert set(columns) == {"id", "email", "password_hash", "display_name", "created_at"}
     assert isinstance(columns["id"]["type"], UUID)
     assert columns["id"]["nullable"] is False
     assert isinstance(columns["email"]["type"], String)
@@ -247,6 +246,9 @@ def test_migration_upgrade_creates_users_table(
     assert isinstance(columns["password_hash"]["type"], String)
     assert columns["password_hash"]["type"].length == 255
     assert columns["password_hash"]["nullable"] is False
+    assert isinstance(columns["display_name"]["type"], String)
+    assert columns["display_name"]["type"].length == 50
+    assert columns["display_name"]["nullable"] is True
     assert columns["created_at"]["type"].timezone is True
     assert columns["created_at"]["nullable"] is False
     assert primary_key["constrained_columns"] == ["id"]
@@ -366,3 +368,266 @@ def test_migration_downgrade_and_upgrade(
 
     command.upgrade(config, "head")
     assert run_async(_users_table_exists(test_database_url)) is True
+
+
+async def _count_sessions(database_url: str) -> int:
+    engine = create_async_engine(database_url)
+    try:
+        async with engine.connect() as connection:
+            result = await connection.execute(text("SELECT count(*) FROM user_sessions"))
+            return int(result.scalar_one())
+    finally:
+        await engine.dispose()
+
+
+async def _has_display_name_column(database_url: str) -> bool:
+    engine = create_async_engine(database_url)
+    try:
+        async with engine.connect() as connection:
+            result = await connection.execute(
+                text(
+                    "SELECT count(*) FROM information_schema.columns "
+                    "WHERE table_schema = 'public' AND table_name = 'users' "
+                    "AND column_name = 'display_name'"
+                )
+            )
+            return int(result.scalar_one()) == 1
+    finally:
+        await engine.dispose()
+
+
+async def _insert_session(database_url: str, user_id: uuid.UUID) -> None:
+    from app.core.security import hash_session_token
+    from app.modules.auth.models import UserSession
+
+    engine = create_async_engine(database_url)
+    session_factory = async_sessionmaker(bind=engine, expire_on_commit=False)
+    try:
+        async with session_factory() as session:
+            now = datetime.now(UTC)
+            session.add(
+                UserSession(
+                    user_id=user_id,
+                    token_hash=hash_session_token("migration-session-token"),
+                    created_at=now,
+                    expires_at=now + timedelta(days=7),
+                )
+            )
+            await session.commit()
+    finally:
+        await engine.dispose()
+
+
+async def _insert_legacy_user(database_url: str) -> uuid.UUID:
+    user_id = uuid.uuid4()
+    engine = create_async_engine(database_url)
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(
+                text(
+                    "INSERT INTO users (id, email, password_hash, created_at) "
+                    "VALUES (:id, :email, :password_hash, :created_at)"
+                ),
+                {
+                    "id": user_id,
+                    "email": "legacy@example.com",
+                    "password_hash": "legacy-hash",
+                    "created_at": datetime.now(UTC),
+                },
+            )
+    finally:
+        await engine.dispose()
+    return user_id
+
+
+def test_e03_migration_preserves_users_and_sessions(
+    test_database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", test_database_url)
+    run_async(reset_test_database_schema(test_database_url))
+    config = make_alembic_config()
+    command.upgrade(config, "b6dc8b62e6ae")
+    user_id = run_async(_insert_legacy_user(test_database_url))
+    run_async(_insert_session(test_database_url, user_id))
+    assert run_async(_table_exists(test_database_url, "companies")) is False
+    assert run_async(_count_users(test_database_url)) == 1
+    assert run_async(_count_sessions(test_database_url)) == 1
+    assert run_async(_has_display_name_column(test_database_url)) is False
+
+    command.upgrade(config, "head")
+    assert run_async(_table_exists(test_database_url, "companies")) is True
+    assert run_async(_table_exists(test_database_url, "company_members")) is True
+    assert run_async(_table_exists(test_database_url, "company_roles")) is True
+    assert run_async(_table_exists(test_database_url, "company_role_permissions")) is True
+    assert run_async(_table_exists(test_database_url, "company_invitations")) is True
+    assert run_async(_has_display_name_column(test_database_url)) is True
+    assert run_async(_count_users(test_database_url)) == 1
+    assert run_async(_count_sessions(test_database_url)) == 1
+
+    command.downgrade(config, "b6dc8b62e6ae")
+    assert run_async(_table_exists(test_database_url, "companies")) is False
+    assert run_async(_table_exists(test_database_url, "company_members")) is False
+    assert run_async(_table_exists(test_database_url, "company_roles")) is False
+    assert run_async(_table_exists(test_database_url, "company_role_permissions")) is False
+    assert run_async(_table_exists(test_database_url, "company_invitations")) is False
+    assert run_async(_has_display_name_column(test_database_url)) is False
+    assert run_async(_count_users(test_database_url)) == 1
+    assert run_async(_count_sessions(test_database_url)) == 1
+
+    command.upgrade(config, "head")
+    assert run_async(_table_exists(test_database_url, "companies")) is True
+    assert run_async(_has_display_name_column(test_database_url)) is True
+    assert run_async(_count_users(test_database_url)) == 1
+    assert run_async(_count_sessions(test_database_url)) == 1
+
+
+async def _inspect_e03_tables(database_url: str) -> dict[str, object]:
+    engine = create_async_engine(database_url)
+    try:
+        async with engine.connect() as connection:
+            return await connection.run_sync(_inspect_e03_tables_sync)
+    finally:
+        await engine.dispose()
+
+
+def _inspect_e03_tables_sync(connection) -> dict[str, object]:
+    inspector = inspect(connection)
+    tables = [
+        "companies",
+        "company_members",
+        "company_roles",
+        "company_role_permissions",
+        "company_invitations",
+    ]
+    return {
+        "table_names": inspector.get_table_names(),
+        "columns": {
+            table: {column["name"]: column for column in inspector.get_columns(table)}
+            for table in tables
+        },
+        "foreign_keys": {table: inspector.get_foreign_keys(table) for table in tables},
+        "unique_constraints": {table: inspector.get_unique_constraints(table) for table in tables},
+        "primary_keys": {table: inspector.get_pk_constraint(table) for table in tables},
+        "indexes": {table: inspector.get_indexes(table) for table in tables},
+    }
+
+
+def test_e03_migration_schema(migrated_database: str) -> None:
+    schema = run_async(_inspect_e03_tables(migrated_database))
+    table_names = schema["table_names"]
+    columns = schema["columns"]
+    foreign_keys = schema["foreign_keys"]
+    unique_constraints = schema["unique_constraints"]
+    primary_keys = schema["primary_keys"]
+    indexes = schema["indexes"]
+
+    assert isinstance(table_names, list)
+    expected_tables = {
+        "companies",
+        "company_members",
+        "company_roles",
+        "company_role_permissions",
+        "company_invitations",
+    }
+    assert expected_tables.issubset(table_names)
+    assert set(columns["companies"]) == {
+        "id",
+        "name",
+        "description",
+        "owner_id",
+        "created_at",
+        "updated_at",
+    }
+    assert isinstance(columns["companies"]["id"]["type"], UUID)
+    assert columns["companies"]["description"]["nullable"] is True
+    assert columns["companies"]["name"]["type"].length == 100
+    assert columns["companies"]["description"]["type"].length == 500
+    assert columns["companies"]["created_at"]["type"].timezone is True
+    assert columns["companies"]["updated_at"]["type"].timezone is True
+
+    assert set(columns["company_members"]) == {
+        "id",
+        "company_id",
+        "user_id",
+        "role_id",
+        "joined_at",
+    }
+    assert set(columns["company_roles"]) == {
+        "id",
+        "company_id",
+        "name",
+        "system_key",
+        "created_at",
+    }
+    assert columns["company_roles"]["system_key"]["nullable"] is True
+    assert set(columns["company_role_permissions"]) == {"role_id", "permission"}
+    assert primary_keys["company_role_permissions"]["constrained_columns"] == [
+        "role_id",
+        "permission",
+    ]
+    assert set(columns["company_invitations"]) == {
+        "id",
+        "company_id",
+        "created_by",
+        "role_id",
+        "token_hash",
+        "created_at",
+        "expires_at",
+        "used_at",
+        "revoked_at",
+        "accepted_by",
+    }
+    assert columns["company_invitations"]["used_at"]["nullable"] is True
+    assert columns["company_invitations"]["revoked_at"]["nullable"] is True
+    assert columns["company_invitations"]["accepted_by"]["nullable"] is True
+    assert columns["company_invitations"]["token_hash"]["type"].length == 64
+
+    member_unique = unique_constraints["company_members"]
+    assert any(
+        constraint["column_names"] == ["company_id", "user_id"] for constraint in member_unique
+    )
+    invitation_unique = unique_constraints["company_invitations"]
+    assert any(
+        constraint["name"] == "uq_company_invitations_token_hash"
+        and constraint["column_names"] == ["token_hash"]
+        for constraint in invitation_unique
+    )
+    role_unique = unique_constraints["company_roles"]
+    assert any(
+        constraint["column_names"] == ["company_id", "system_key"] for constraint in role_unique
+    )
+    assert any(constraint["column_names"] == ["id", "company_id"] for constraint in role_unique)
+
+    member_fks = foreign_keys["company_members"]
+    assert any(
+        fk["constrained_columns"] == ["role_id", "company_id"]
+        and fk["referred_table"] == "company_roles"
+        and fk["referred_columns"] == ["id", "company_id"]
+        for fk in member_fks
+    )
+    invitation_fks = foreign_keys["company_invitations"]
+    assert any(
+        fk["constrained_columns"] == ["role_id", "company_id"]
+        and fk["referred_table"] == "company_roles"
+        and fk["referred_columns"] == ["id", "company_id"]
+        for fk in invitation_fks
+    )
+    companies_fks = foreign_keys["companies"]
+    assert any(
+        fk["name"] == "fk_companies_owner_membership"
+        and fk["constrained_columns"] == ["id", "owner_id"]
+        and fk["referred_table"] == "company_members"
+        for fk in companies_fks
+    )
+    role_index_names = {index["name"] for index in indexes["company_roles"]}
+    assert "uq_company_roles_company_name_lower" in role_index_names
+    member_index_names = {index["name"] for index in indexes["company_members"]}
+    assert {
+        "ix_company_members_user_id",
+        "ix_company_members_role_id",
+    }.issubset(member_index_names)
+    invitation_index_names = {index["name"] for index in indexes["company_invitations"]}
+    assert {
+        "ix_company_invitations_company_id_created_at",
+        "ix_company_invitations_role_id",
+    }.issubset(invitation_index_names)

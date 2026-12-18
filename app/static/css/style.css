@@ -221,6 +221,261 @@ input:focus-visible {
     overflow-wrap: anywhere;
 }
 
+.card-wide {
+    width: min(100%, 56rem);
+}
+
+h2 {
+    margin: 0 0 0.75rem;
+    font-size: 1.25rem;
+    line-height: 1.3;
+}
+
+.topbar {
+    margin-bottom: 1rem;
+    font-size: 0.95rem;
+}
+
+.section {
+    margin-top: 2rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--border);
+}
+
+.section-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.85rem;
+}
+
+.section-header h2 {
+    margin: 0;
+}
+
+.muted {
+    color: var(--muted);
+    font-size: 0.95rem;
+}
+
+.details {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.35rem 1rem;
+    margin: 0 0 1rem;
+}
+
+.details dt {
+    color: var(--muted);
+}
+
+.details dd {
+    margin: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.form-compact {
+    margin-top: 0.75rem;
+}
+
+.item-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.65rem;
+}
+
+.item-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.85rem 1rem;
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+}
+
+.item-title {
+    font-weight: 600;
+}
+
+.badge {
+    display: inline-block;
+    margin-left: 0.35rem;
+    padding: 0.1rem 0.45rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--muted);
+    background: #eef2f7;
+    border-radius: 999px;
+    vertical-align: middle;
+}
+
+.badge-active {
+    color: var(--success-text);
+    background: var(--success-bg);
+}
+
+.row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.inline-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    margin: 0;
+}
+
+.inline-form select {
+    width: auto;
+    min-width: 8rem;
+}
+
+.button-small {
+    min-height: 2.2rem;
+    padding: 0.4rem 0.75rem;
+    font-size: 0.9rem;
+}
+
+.button-danger {
+    color: #ffffff;
+    background: var(--danger-text);
+    border-color: var(--danger-text);
+}
+
+.button-danger:hover {
+    color: #ffffff;
+    background: #991b1b;
+    border-color: #991b1b;
+}
+
+select,
+textarea {
+    width: 100%;
+    padding: 0.55rem 0.7rem;
+    font: inherit;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 0.6rem;
+}
+
+select {
+    min-height: 2.75rem;
+}
+
+textarea {
+    min-height: 5rem;
+    resize: vertical;
+}
+
+select:focus-visible,
+textarea:focus-visible {
+    border-color: var(--accent);
+    outline: 3px solid rgb(37 99 235 / 25%);
+    outline-offset: 1px;
+}
+
+.checkbox {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    font-weight: 500;
+}
+
+.checkbox input {
+    width: auto;
+    min-height: auto;
+    margin-top: 0.25rem;
+}
+
+.permission-groups {
+    display: grid;
+    gap: 1rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.permission-groups legend {
+    padding: 0;
+    font-weight: 600;
+}
+
+.permission-group h3 {
+    margin: 0 0 0.5rem;
+    font-size: 1rem;
+}
+
+.checkbox-list {
+    display: grid;
+    gap: 0.6rem;
+}
+
+.checkbox-list .checkbox span {
+    display: grid;
+    gap: 0.1rem;
+}
+
+.checkbox-list .hint {
+    font-weight: 400;
+}
+
+.pagination {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.85rem;
+    font-size: 0.95rem;
+}
+
+.pagination span {
+    color: var(--muted);
+}
+
+.copy-field {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: 0.85rem;
+}
+
+.alert p {
+    margin: 0 0 0.5rem;
+}
+
+.alert p:last-child {
+    margin-bottom: 0;
+}
+
+.alert-info {
+    color: #1e40af;
+    background: #eff6ff;
+    border-color: #bfdbfe;
+}
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
 .footer {
     font-size: 0.9rem;
     color: var(--muted);

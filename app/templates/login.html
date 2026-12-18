@@ -11,6 +11,12 @@
         <div class="alert alert-success" role="status">{{ success_message }}</div>
     {% endif %}
 
+    {% if invitation_pending %}
+        <div class="alert alert-info" role="status">
+            После входа вы сможете принять приглашение.
+        </div>
+    {% endif %}
+
     {% if errors %}
         <div class="alert alert-error" role="alert">
             <ul>

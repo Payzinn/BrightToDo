@@ -5,7 +5,7 @@ from typing import Self
 from email_validator import EmailNotValidError, validate_email
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
-from app.modules.users.models import normalize_email
+from app.modules.users.models import normalize_display_name, normalize_email
 
 MIN_PASSWORD_LENGTH = 15
 MAX_PASSWORD_LENGTH = 128
@@ -16,6 +16,21 @@ class RegistrationData(BaseModel):
     email: str
     password: str
     password_confirmation: str
+    display_name: str | None = None
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def validate_display_name(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("Некорректное имя")
+        if value == "":
+            return None
+        try:
+            return normalize_display_name(value)
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
 
     @field_validator("email", mode="before")
     @classmethod
@@ -69,9 +84,27 @@ class LoginData(BaseModel):
         return normalize_email(value)
 
 
+class DisplayNameUpdate(BaseModel):
+    display_name: str
+
+    @field_validator("display_name", mode="before")
+    @classmethod
+    def validate_display_name(cls, value: object) -> str:
+        if not isinstance(value, str):
+            raise ValueError("Имя не может быть пустым")
+        try:
+            normalized = normalize_display_name(value)
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
+        if normalized is None:
+            raise ValueError("Имя не может быть пустым")
+        return normalized
+
+
 class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
     email: str
+    display_name: str | None = None
     created_at: datetime

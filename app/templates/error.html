@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block title %}Ошибка — BrightToDo{% endblock %}
+
+{% block content %}
+<main class="card card-form">
+    <p class="eyebrow">Ошибка {{ status_code }}</p>
+    <h1>Не удалось выполнить действие</h1>
+    <div class="alert alert-error" role="alert">{{ message }}</div>
+    <div class="actions">
+        <a class="button" href="/dashboard">В личный кабинет</a>
+        <a class="button button-secondary" href="/">На главную</a>
+    </div>
+</main>
+{% endblock %}

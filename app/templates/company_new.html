@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+
+{% block title %}Новая компания — BrightToDo{% endblock %}
+
+{% block content %}
+<main class="card card-form">
+    <div class="topbar"><a href="/dashboard">← Личный кабинет</a></div>
+    <p class="eyebrow">Новая компания</p>
+    <h1>Создание компании</h1>
+
+    <form class="form" method="post" action="/companies">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+        <div class="field">
+            <label for="name">Название</label>
+            <input
+                id="name"
+                name="name"
+                type="text"
+                minlength="2"
+                maxlength="100"
+                autocomplete="organization"
+                required
+            >
+        </div>
+
+        <div class="field">
+            <label for="description">Описание (необязательно)</label>
+            <textarea
+                id="description"
+                name="description"
+                maxlength="500"
+                rows="3"
+                placeholder="Кратко о компании"
+            ></textarea>
+        </div>
+
+        <div class="actions">
+            <button class="button" type="submit">Создать компанию</button>
+            <a class="button button-secondary" href="/dashboard">Отмена</a>
+        </div>
+    </form>
+</main>
+{% endblock %}

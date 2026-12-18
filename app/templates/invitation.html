@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+
+{% block title %}Приглашение — BrightToDo{% endblock %}
+
+{% block content %}
+<main class="card card-form">
+    <p class="eyebrow">Приглашение в компанию</p>
+    <h1>{{ details.company_name }}</h1>
+    {% if details.company_description %}
+        <p class="lead">{{ details.company_description }}</p>
+    {% endif %}
+    <p>
+        Вам предлагают присоединиться к компании с ролью
+        <strong>{{ details.role_name }}</strong>.
+    </p>
+
+    {% if current_user %}
+        {% if is_member %}
+            <div class="alert alert-info" role="status">
+                Вы уже состоите в этой компании.
+            </div>
+            <div class="actions">
+                <a class="button" href="/companies/{{ details.company_id }}">Открыть компанию</a>
+            </div>
+        {% else %}
+            <form class="form" method="post" action="/invitations/accept">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="token" value="{{ invitation_token }}">
+                <button class="button" type="submit">Принять приглашение</button>
+            </form>
+            <p class="form-footer"><a href="/dashboard">Перейти в личный кабинет</a></p>
+        {% endif %}
+    {% else %}
+        <p>Чтобы принять приглашение, войдите или зарегистрируйтесь.</p>
+        <div class="actions">
+            <a class="button" href="/login">Войти</a>
+            <a class="button button-secondary" href="/register">Зарегистрироваться</a>
+        </div>
+        <p class="hint">После входа вы вернётесь к подтверждению приглашения.</p>
+    {% endif %}
+</main>
+{% endblock %}
