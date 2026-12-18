@@ -300,6 +300,11 @@ async def company_page(
         ),
         None,
     )
+    from app.modules.projects.service import list_accessible_projects
+
+    can_view_projects = access.can(Permission.PROJECT_VIEW.value)
+    can_create_project = access.can(Permission.PROJECT_CREATE.value)
+    projects = await list_accessible_projects(db, access) if can_view_projects else []
     response = _render_page(
         request,
         "company.html",
@@ -307,6 +312,9 @@ async def company_page(
             "current_user": current_user,
             "access": access,
             "company": access.company,
+            "projects": projects,
+            "can_view_projects": can_view_projects,
+            "can_create_project": can_create_project,
             "roles": roles,
             "members_page": members,
             "invitations_page": invitations,

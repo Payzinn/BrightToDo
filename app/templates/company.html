@@ -32,6 +32,44 @@
         </div>
     {% endif %}
 
+    {% if can_view_projects or can_create_project %}
+        <section class="section" id="projects">
+            <div class="section-header">
+                <h2>Проекты</h2>
+                {% if can_create_project %}
+                    <a class="button button-secondary button-small" href="/companies/{{ company.id }}/projects/new">
+                        Создать проект
+                    </a>
+                {% endif %}
+            </div>
+            {% if projects %}
+                <ul class="item-list">
+                    {% for project in projects %}
+                        <li class="item-row">
+                            <div>
+                                <div class="item-title">
+                                    {{ project.name }}
+                                    {% if project.visibility == "private" %}
+                                        <span class="badge">закрытый</span>
+                                    {% else %}
+                                        <span class="badge">открытый</span>
+                                    {% endif %}
+                                    {% if project.archived_at %}<span class="badge">в архиве</span>{% endif %}
+                                </div>
+                                {% if project.description %}
+                                    <div class="muted">{{ project.description }}</div>
+                                {% endif %}
+                            </div>
+                            <a class="button button-secondary button-small" href="/projects/{{ project.id }}">Открыть</a>
+                        </li>
+                    {% endfor %}
+                </ul>
+            {% else %}
+                <p class="muted">Доступных проектов пока нет.</p>
+            {% endif %}
+        </section>
+    {% endif %}
+
     {% if can_edit_company %}
         <section class="section">
             <h2>Настройки компании</h2>

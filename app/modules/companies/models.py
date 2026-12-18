@@ -98,6 +98,7 @@ class CompanyMember(Base):
     __tablename__ = "company_members"
     __table_args__ = (
         UniqueConstraint("company_id", "user_id", name="uq_company_members_company_user"),
+        UniqueConstraint("id", "company_id", name="uq_company_members_id_company"),
         ForeignKeyConstraint(
             ["role_id", "company_id"],
             ["company_roles.id", "company_roles.company_id"],

@@ -1,0 +1,205 @@
+{% extends "base.html" %}
+
+{% block title %}{{ project.name }} — BrightToDo{% endblock %}
+
+{% block content %}
+<main class="card card-wide">
+    <div class="topbar">
+        <a href="/companies/{{ project.company_id }}">← {{ access.company_access.company.name }}</a>
+    </div>
+    <p class="eyebrow">Проект</p>
+    <h1>{{ project.name }}</h1>
+    {% if project.description %}<p class="lead">{{ project.description }}</p>{% endif %}
+    <p class="muted">
+        Доступ:
+        {% if project.visibility == "private" %}закрытый проект{% else %}открытый проект{% endif %}
+        {% if project.archived_at %} · <span class="badge">в архиве</span>{% endif %}
+        · Версия доски: {{ board.version }}
+    </p>
+
+    {% if project.archived_at %}
+        <div class="alert alert-info" role="status">
+            Проект в архиве: задачи и структура доски доступны только для чтения.
+        </div>
+    {% endif %}
+
+    {% if can_edit_project and not project.archived_at %}
+        <section class="section">
+            <h2>Настройки проекта</h2>
+            <form class="form" method="post" action="/projects/{{ project.id }}/edit">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <div class="field">
+                    <label for="project_name">Название</label>
+                    <input id="project_name" name="name" type="text" minlength="2" maxlength="100" value="{{ project.name }}" required>
+                </div>
+                <div class="field">
+                    <label for="project_description">Описание</label>
+                    <textarea id="project_description" name="description" maxlength="2000" rows="3">{{ project.description or "" }}</textarea>
+                </div>
+                <div class="field">
+                    <label for="project_visibility">Доступ</label>
+                    <select id="project_visibility" name="visibility">
+                        <option value="open" {% if project.visibility == "open" %}selected{% endif %}>Открытый</option>
+                        <option value="private" {% if project.visibility == "private" %}selected{% endif %}>Закрытый</option>
+                    </select>
+                </div>
+                <div class="actions">
+                    <button class="button" type="submit">Сохранить проект</button>
+                    <button class="button button-secondary" type="submit" formaction="/projects/{{ project.id }}/archive">В архив</button>
+                </div>
+            </form>
+        </section>
+    {% elif can_edit_project and project.archived_at %}
+        <section class="section">
+            <h2>Восстановление проекта</h2>
+            <form method="post" action="/projects/{{ project.id }}/restore">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="button" type="submit">Восстановить проект</button>
+            </form>
+        </section>
+    {% endif %}
+
+    {% if can_delete_project %}
+        <section class="section">
+            <h2>Удаление проекта</h2>
+            <form class="form" method="post" action="/projects/{{ project.id }}/delete">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <div class="field">
+                    <label for="delete_project_name">Введите название проекта «{{ project.name }}»</label>
+                    <input id="delete_project_name" name="confirm_name" type="text" autocomplete="off" required>
+                </div>
+                <button class="button button-danger" type="submit">Удалить проект</button>
+            </form>
+        </section>
+    {% endif %}
+
+    {% if project.visibility == "private" %}
+        <section class="section" id="project-members">
+            <h2>Участники закрытого проекта</h2>
+            {% if project_members %}
+                <ul class="item-list">
+                    {% for member in project_members %}
+                        <li class="item-row">
+                            <div>
+                                <div class="item-title">{{ member.display_label }}</div>
+                                <div class="muted">Роль в компании: {{ member.role_name }}</div>
+                            </div>
+                            {% if can_manage_members and not project.archived_at %}
+                                <form class="inline-form" method="post" action="/projects/{{ project.id }}/members/{{ member.company_member_id }}/remove">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                    <button class="button button-danger button-small" type="submit">Исключить из проекта</button>
+                                </form>
+                            {% endif %}
+                        </li>
+                    {% endfor %}
+                </ul>
+            {% else %}
+                <p class="muted">Явно добавленных участников пока нет.</p>
+            {% endif %}
+            {% if can_manage_members and not project.archived_at and company_members %}
+                <form class="form form-compact" method="post" action="/projects/{{ project.id }}/members">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <div class="field">
+                        <label for="project_member_id">Добавить участника компании</label>
+                        <select id="project_member_id" name="company_member_id" required>
+                            {% for member in company_members %}
+                                <option value="{{ member.id }}">{{ member.display_label }} — {{ member.role_name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <button class="button button-secondary" type="submit">Добавить в проект</button>
+                </form>
+            {% endif %}
+        </section>
+    {% endif %}
+
+    {% if board %}
+        <section class="section" id="board">
+            <div class="section-header">
+                <h2>Доска задач</h2>
+                <span class="muted">Версия: {{ board.version }}</span>
+            </div>
+            <div class="board">
+                {% for column in board.columns %}
+                    <div class="board-column">
+                        <div class="board-column-header">
+                            <strong>{{ column.name }}</strong>
+                            {% if column.is_completed %}<span class="badge badge-active">завершение</span>{% endif %}
+                            <span class="muted">{{ column.tasks|length }}</span>
+                        </div>
+                        <div class="board-tasks">
+                            {% for task in column.tasks %}
+                                <a class="task-card" href="/tasks/{{ task.id }}">
+                                    <strong>{{ task.title }}</strong>
+                                    <span class="muted">
+                                        {% if task.priority == "low" %}Низкий{% elif task.priority == "high" %}Высокий{% elif task.priority == "urgent" %}Срочный{% else %}Обычный{% endif %}
+                                        {% if task.due_date %} · до {{ task.due_date }}{% endif %}
+                                    </span>
+                                    {% if task.assignee_label %}<span class="muted">{{ task.assignee_label }}</span>{% endif %}
+                                </a>
+                            {% else %}
+                                <p class="muted">Задач нет</p>
+                            {% endfor %}
+                        </div>
+                    </div>
+                {% endfor %}
+            </div>
+        </section>
+    {% else %}
+        <section class="section" id="board">
+            <h2>Доска задач</h2>
+            <p class="muted">Недостаточно прав для просмотра задач проекта.</p>
+        </section>
+    {% endif %}
+
+    {% if board and can_create_task and not project.archived_at %}
+        <section class="section" id="create-task">
+            <h2>Новая задача</h2>
+            <form class="form" method="post" action="/projects/{{ project.id }}/tasks">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <div class="field">
+                    <label for="task_title">Название</label>
+                    <input id="task_title" name="title" type="text" maxlength="150" required>
+                </div>
+                <div class="field">
+                    <label for="task_description">Описание (необязательно)</label>
+                    <textarea id="task_description" name="description" maxlength="10000" rows="3"></textarea>
+                </div>
+                <div class="field">
+                    <label for="task_column">Колонка</label>
+                    <select id="task_column" name="column_id" required>
+                        {% for column in board.columns %}
+                            <option value="{{ column.id }}">{{ column.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="task_priority">Приоритет</label>
+                    <select id="task_priority" name="priority">
+                        <option value="low">Низкий</option>
+                        <option value="normal" selected>Обычный</option>
+                        <option value="high">Высокий</option>
+                        <option value="urgent">Срочный</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="task_due_date">Срок (необязательно)</label>
+                    <input id="task_due_date" name="due_date" type="date">
+                </div>
+                {% if can_assign_task %}
+                    <div class="field">
+                        <label for="task_assignee">Исполнитель (необязательно)</label>
+                        <select id="task_assignee" name="assignee_member_id">
+                            <option value="">Не назначен</option>
+                            {% for member in company_members %}
+                                <option value="{{ member.id }}">{{ member.display_label }} — {{ member.role_name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                {% endif %}
+                <button class="button" type="submit">Создать задачу</button>
+            </form>
+        </section>
+    {% endif %}
+</main>
+{% endblock %}

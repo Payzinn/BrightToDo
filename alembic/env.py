@@ -9,7 +9,10 @@ from alembic import context
 from app.core.config import get_database_url
 from app.db.base import Base
 from app.modules.auth import models as auth_models  # noqa: F401
+from app.modules.boards import models as boards_models  # noqa: F401
 from app.modules.companies import models as companies_models  # noqa: F401
+from app.modules.projects import models as projects_models  # noqa: F401
+from app.modules.tasks import models as tasks_models  # noqa: F401
 from app.modules.users import models  # noqa: F401
 
 config = context.config

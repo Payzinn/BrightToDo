@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+
+{% block title %}Новый проект — BrightToDo{% endblock %}
+
+{% block content %}
+<main class="card card-form">
+    <div class="topbar"><a href="/companies/{{ company.id }}">← {{ company.name }}</a></div>
+    <p class="eyebrow">Новый проект</p>
+    <h1>Создание проекта</h1>
+
+    <form class="form" method="post" action="/companies/{{ company.id }}/projects">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="field">
+            <label for="name">Название</label>
+            <input id="name" name="name" type="text" minlength="2" maxlength="100" required>
+        </div>
+        <div class="field">
+            <label for="description">Описание (необязательно)</label>
+            <textarea id="description" name="description" maxlength="2000" rows="4"></textarea>
+        </div>
+        <div class="field">
+            <label for="visibility">Доступ</label>
+            <select id="visibility" name="visibility">
+                <option value="open">Открытый — доступен участникам компании с правом просмотра проектов</option>
+                <option value="private">Закрытый — только владельцу и приглашённым участникам проекта</option>
+            </select>
+        </div>
+        <div class="actions">
+            <button class="button" type="submit">Создать проект</button>
+            <a class="button button-secondary" href="/companies/{{ company.id }}">Отмена</a>
+        </div>
+    </form>
+</main>
+{% endblock %}

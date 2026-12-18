@@ -772,6 +772,14 @@ async def remove_member(
     _check_target_role_authority(access, target_permissions, action="исключить участника")
     now = utc_now()
     try:
+        from app.modules.tasks.service import clear_assignments_for_member
+
+        await clear_assignments_for_member(
+            db,
+            company_id=access.company.id,
+            company_member_id=target_member.id,
+            actor_id=access.member.user_id,
+        )
         await db.execute(
             delete(CompanyMember)
             .where(CompanyMember.id == target_member.id)
@@ -804,6 +812,14 @@ async def leave_company(db: AsyncSession, access: CompanyAccess) -> None:
         )
     now = utc_now()
     try:
+        from app.modules.tasks.service import clear_assignments_for_member
+
+        await clear_assignments_for_member(
+            db,
+            company_id=access.company.id,
+            company_member_id=access.member.id,
+            actor_id=access.member.user_id,
+        )
         await db.execute(
             delete(CompanyMember)
             .where(CompanyMember.id == access.member.id)

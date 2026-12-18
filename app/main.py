@@ -12,8 +12,11 @@ from app.core.templating import templates
 from app.db.session import dispose_engine
 from app.modules.auth.dependencies import OptionalCurrentUser
 from app.modules.auth.router import router as auth_router
+from app.modules.boards.router import router as boards_router
 from app.modules.companies.exceptions import CompanyError
 from app.modules.companies.router import router as companies_router
+from app.modules.projects.router import router as projects_router
+from app.modules.tasks.router import router as tasks_router
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -30,6 +33,9 @@ app = FastAPI(title=APP_NAME, debug=APP_DEBUG, lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 app.include_router(auth_router)
 app.include_router(companies_router)
+app.include_router(projects_router)
+app.include_router(boards_router)
+app.include_router(tasks_router)
 
 
 @app.middleware("http")
@@ -41,7 +47,14 @@ async def add_security_headers(request: Request, call_next):
 
 
 @app.exception_handler(CompanyError)
-async def company_error_handler(request: Request, exc: CompanyError) -> HTMLResponse:
+async def company_error_handler(
+    request: Request,
+    exc: CompanyError,
+) -> HTMLResponse | JSONResponse:
+    if request.url.path.startswith("/api/"):
+        content: dict[str, object] = {"detail": exc.message}
+        content.update(exc.details)
+        return JSONResponse(content=content, status_code=exc.status_code)
     response = templates.TemplateResponse(
         request=request,
         name="error.html",
