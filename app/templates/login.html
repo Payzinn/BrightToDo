@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+
+{% block title %}Вход — BrightToDo{% endblock %}
+
+{% block content %}
+<main class="card card-form">
+    <p class="eyebrow">Вход в аккаунт</p>
+    <h1>Вход</h1>
+
+    {% if success_message %}
+        <div class="alert alert-success" role="status">{{ success_message }}</div>
+    {% endif %}
+
+    {% if errors %}
+        <div class="alert alert-error" role="alert">
+            <ul>
+                {% for error in errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+    {% endif %}
+
+    <form class="form" method="post" action="/login">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+        <div class="field">
+            <label for="email">Email</label>
+            <input
+                id="email"
+                name="email"
+                type="email"
+                autocomplete="email"
+                value="{{ email|default('') }}"
+                required
+            >
+        </div>
+
+        <div class="field">
+            <label for="password">Пароль</label>
+            <input
+                id="password"
+                name="password"
+                type="password"
+                autocomplete="current-password"
+                required
+            >
+        </div>
+
+        <button class="button" type="submit">Войти</button>
+    </form>
+
+    <p class="form-footer">Ещё нет аккаунта? <a href="/register">Зарегистрироваться</a></p>
+</main>
+{% endblock %}

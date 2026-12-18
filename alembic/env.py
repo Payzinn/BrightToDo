@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from alembic import context
 from app.core.config import get_database_url
 from app.db.base import Base
+from app.modules.auth import models as auth_models  # noqa: F401
 from app.modules.users import models  # noqa: F401
 
 config = context.config

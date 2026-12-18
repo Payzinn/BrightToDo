@@ -10,6 +10,17 @@
         BrightToDo помогает команде создавать компании и проекты, распределять задачи
         и синхронизировать изменения в реальном времени.
     </p>
-    <p class="status">Проект находится в разработке: возможности регистрации, досок и задач появятся позже.</p>
+    {% if current_user %}
+        <p>Вы вошли как <strong>{{ current_user.email }}</strong>.</p>
+        <div class="actions">
+            <a class="button" href="/dashboard">Перейти в личный кабинет</a>
+        </div>
+    {% else %}
+        <p class="lead">Создайте аккаунт или войдите, чтобы начать работу.</p>
+        <div class="actions">
+            <a class="button" href="/register">Зарегистрироваться</a>
+            <a class="button button-secondary" href="/login">Войти</a>
+        </div>
+    {% endif %}
 </main>
 {% endblock %}

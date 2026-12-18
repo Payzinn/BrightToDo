@@ -1,8 +1,19 @@
 import asyncio
+import os
 
 import httpx
+import pytest
 
 from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def _database_url_for_public_pages(monkeypatch: pytest.MonkeyPatch) -> None:
+    if "DATABASE_URL" not in os.environ:
+        monkeypatch.setenv(
+            "DATABASE_URL",
+            "postgresql+psycopg://healthcheck:healthcheck@127.0.0.1:1/healthcheck",
+        )
 
 
 async def _get(path: str) -> httpx.Response:
@@ -37,7 +48,8 @@ def test_index_contains_brighttodo() -> None:
     response = get("/")
 
     assert "BrightToDo" in response.text
-    assert "находится в разработке" in response.text
+    assert 'href="/register"' in response.text
+    assert 'href="/login"' in response.text
 
 
 def test_static_files_available() -> None:
