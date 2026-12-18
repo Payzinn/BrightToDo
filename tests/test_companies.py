@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 import pytest
 from alembic.config import Config
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -263,6 +263,12 @@ async def _invitations(
             select(CompanyInvitation).where(CompanyInvitation.company_id == company_id)
         )
         return list(result.scalars().all())
+
+
+async def _count_sessions(database_url: str) -> int:
+    async with _db_session(database_url) as db:
+        result = await db.execute(text("SELECT count(*) FROM user_sessions"))
+        return int(result.scalar_one())
 
 
 async def _add_invited_member(
@@ -1030,6 +1036,7 @@ def test_transfer_ownership_and_owner_only_actions(
         }
         assert members[user_b_id].role_id == owner_role.id
         assert members[owner_user.id].role_id == admin_role.id
+        assert sum(1 for member in members.values() if member.role_id == owner_role.id) == 1
 
         async with _client() as member_b:
             await _login(member_b, email="member-b@example.com")
@@ -1637,6 +1644,20 @@ def test_admin_limits_and_role_management(company_database: str, run_async) -> N
                 "manager@example.com",
                 "Менеджер",
             )
+            create_equal_custom = await owner.post(
+                f"/companies/{company_id}/roles",
+                data={
+                    "csrf_token": owner_csrf,
+                    "name": "Равный администратору",
+                    "permissions": sorted(ALL_PERMISSIONS),
+                },
+            )
+            assert create_equal_custom.status_code == 303
+            equal_custom_role = next(
+                role
+                for role in await _roles(company_database, company_id)
+                if role.name == "Равный администратору"
+            )
             owner_user = (await _users(company_database, OWNER_EMAIL))[0]
             owner_member = next(
                 member
@@ -1715,6 +1736,36 @@ def test_admin_limits_and_role_management(company_database: str, run_async) -> N
             )
             assert edit_manager.status_code == 303
             assert "company.edit" in await _permissions(company_database, manager_role.id)
+
+            edit_manager_equal = await admin_b.post(
+                f"/companies/{company_id}/roles/{manager_role.id}",
+                data={
+                    "csrf_token": admin_csrf,
+                    "permissions": sorted(ALL_PERMISSIONS),
+                },
+            )
+            assert edit_manager_equal.status_code == 403
+            assert "равнозначна" in edit_manager_equal.text
+            assert await _permissions(company_database, manager_role.id) == set(
+                STANDARD_ROLE_PERMISSIONS["manager"]
+            ) | {"company.edit"}
+
+            edit_equal_custom = await admin_b.post(
+                f"/companies/{company_id}/roles/{equal_custom_role.id}",
+                data={
+                    "csrf_token": admin_csrf,
+                    "permissions": ["company.view"],
+                },
+            )
+            assert edit_equal_custom.status_code == 403
+            delete_equal_custom = await admin_b.post(
+                f"/companies/{company_id}/roles/{equal_custom_role.id}/delete",
+                data={"csrf_token": admin_csrf},
+            )
+            assert delete_equal_custom.status_code == 403
+            assert await _permissions(company_database, equal_custom_role.id) == set(
+                ALL_PERMISSIONS
+            )
 
             demote_manager = await admin_b.post(
                 f"/companies/{company_id}/members/{manager_member_id}/role",
@@ -2651,5 +2702,690 @@ def test_full_e03_user_scenario(company_database: str, run_async) -> None:
         assert all(
             member.user_id != user_b.id for member in await _members(company_database, company_id)
         )
+
+    run_async(scenario())
+
+
+def test_role_deletion_handles_invitation_states_and_assigned_members(
+    company_database: str,
+    run_async,
+) -> None:
+    async def scenario() -> None:
+        async with _client() as owner:
+            owner_csrf = await _signup_and_login(owner, email=OWNER_EMAIL)
+            company_id = await _create_company(owner, owner_csrf, "Компания удаления ролей")
+            viewer_role = await _role_by_key(company_database, company_id, "viewer")
+
+            async def create_role(name: str) -> CompanyRole:
+                response = await owner.post(
+                    f"/companies/{company_id}/roles",
+                    data={
+                        "csrf_token": owner_csrf,
+                        "name": name,
+                        "permissions": ["company.view"],
+                    },
+                )
+                assert response.status_code == 303
+                return next(
+                    role for role in await _roles(company_database, company_id) if role.name == name
+                )
+
+            async def delete_role(role_id: uuid.UUID) -> httpx.Response:
+                return await owner.post(
+                    f"/companies/{company_id}/roles/{role_id}/delete",
+                    data={"csrf_token": owner_csrf},
+                )
+
+            free_role = await create_role("Свободная роль")
+            free_delete = await delete_role(free_role.id)
+            assert free_delete.status_code == 303
+            assert all(
+                role.id != free_role.id for role in await _roles(company_database, company_id)
+            )
+
+            active_role = await create_role("Роль с активным приглашением")
+            raw_active = await _invite(owner, owner_csrf, company_id, active_role.id)
+            active_blocked = await delete_role(active_role.id)
+            assert active_blocked.status_code == 409
+            assert "действующими приглашениями" in active_blocked.text
+            assert any(
+                role.id == active_role.id for role in await _roles(company_database, company_id)
+            )
+            active_invitation = next(
+                invitation
+                for invitation in await _invitations(company_database, company_id)
+                if invitation.token_hash == hashlib.sha256(raw_active.encode()).hexdigest()
+            )
+            revoked = await owner.post(
+                f"/companies/{company_id}/invitations/{active_invitation.id}/revoke",
+                data={"csrf_token": owner_csrf},
+            )
+            assert revoked.status_code == 303
+            revoked_delete = await delete_role(active_role.id)
+            assert revoked_delete.status_code == 303
+            assert all(
+                role.id != active_role.id for role in await _roles(company_database, company_id)
+            )
+            assert all(
+                invitation.role_id != active_role.id
+                for invitation in await _invitations(company_database, company_id)
+            )
+
+            expired_role = await create_role("Роль с истёкшим приглашением")
+            raw_expired = await _invite(owner, owner_csrf, company_id, expired_role.id)
+            expired_invitation = next(
+                invitation
+                for invitation in await _invitations(company_database, company_id)
+                if invitation.token_hash == hashlib.sha256(raw_expired.encode()).hexdigest()
+            )
+            async with _db_session(company_database) as db:
+                row = await db.get(CompanyInvitation, expired_invitation.id)
+                assert row is not None
+                row.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+                await db.commit()
+            expired_delete = await delete_role(expired_role.id)
+            assert expired_delete.status_code == 303
+            assert all(
+                role.id != expired_role.id for role in await _roles(company_database, company_id)
+            )
+            assert all(
+                invitation.role_id != expired_role.id
+                for invitation in await _invitations(company_database, company_id)
+            )
+
+            revoked_role = await create_role("Роль с отозванным приглашением")
+            raw_revoked = await _invite(owner, owner_csrf, company_id, revoked_role.id)
+            revoked_invitation = next(
+                invitation
+                for invitation in await _invitations(company_database, company_id)
+                if invitation.token_hash == hashlib.sha256(raw_revoked.encode()).hexdigest()
+            )
+            revoke_response = await owner.post(
+                f"/companies/{company_id}/invitations/{revoked_invitation.id}/revoke",
+                data={"csrf_token": owner_csrf},
+            )
+            assert revoke_response.status_code == 303
+            revoked_delete = await delete_role(revoked_role.id)
+            assert revoked_delete.status_code == 303
+            assert all(
+                role.id != revoked_role.id for role in await _roles(company_database, company_id)
+            )
+            assert all(
+                invitation.role_id != revoked_role.id
+                for invitation in await _invitations(company_database, company_id)
+            )
+
+            used_role = await create_role("Роль с использованным приглашением")
+            raw_used = await _invite(owner, owner_csrf, company_id, used_role.id)
+            async with _client() as used_member:
+                used_member_csrf = await _signup_and_login(
+                    used_member,
+                    email="used-role-member@example.com",
+                    display_name="Использованный участник",
+                )
+                accepted_used = await _accept_invitation(
+                    used_member,
+                    used_member_csrf,
+                    raw_used,
+                )
+                assert accepted_used.status_code == 303
+            used_user = (await _users(company_database, "used-role-member@example.com"))[0]
+            used_member_row = next(
+                member
+                for member in await _members(company_database, company_id)
+                if member.user_id == used_user.id
+            )
+            used_invitation = next(
+                invitation
+                for invitation in await _invitations(company_database, company_id)
+                if invitation.token_hash == hashlib.sha256(raw_used.encode()).hexdigest()
+            )
+            assert used_invitation.used_at is not None
+            change_used = await owner.post(
+                f"/companies/{company_id}/members/{used_member_row.id}/role",
+                data={"csrf_token": owner_csrf, "role_id": str(viewer_role.id)},
+            )
+            assert change_used.status_code == 303
+            used_delete = await delete_role(used_role.id)
+            assert used_delete.status_code == 303
+            assert all(
+                role.id != used_role.id for role in await _roles(company_database, company_id)
+            )
+            assert all(
+                invitation.role_id != used_role.id
+                for invitation in await _invitations(company_database, company_id)
+            )
+            changed_member = next(
+                member
+                for member in await _members(company_database, company_id)
+                if member.user_id == used_user.id
+            )
+            assert changed_member.role_id == viewer_role.id
+
+            assigned_role = await create_role("Назначенная роль")
+            raw_assigned = await _invite(owner, owner_csrf, company_id, assigned_role.id)
+            async with _client() as assigned_member:
+                assigned_member_csrf = await _signup_and_login(
+                    assigned_member,
+                    email="assigned-role-member@example.com",
+                    display_name="Назначенный участник",
+                )
+                accepted_assigned = await _accept_invitation(
+                    assigned_member,
+                    assigned_member_csrf,
+                    raw_assigned,
+                )
+                assert accepted_assigned.status_code == 303
+            assigned_blocked = await delete_role(assigned_role.id)
+            assert assigned_blocked.status_code == 409
+            assert "назначенную участникам" in assigned_blocked.text
+            assert any(
+                role.id == assigned_role.id for role in await _roles(company_database, company_id)
+            )
+
+    run_async(scenario())
+
+
+def test_role_deletion_concurrent_with_invitation_creation_is_safe(
+    company_database: str,
+    run_async,
+) -> None:
+    async def scenario() -> None:
+        async with _client() as owner:
+            owner_csrf = await _signup_and_login(owner, email=OWNER_EMAIL)
+            company_id = await _create_company(owner, owner_csrf, "Компания гонки ролей")
+            create = await owner.post(
+                f"/companies/{company_id}/roles",
+                data={
+                    "csrf_token": owner_csrf,
+                    "name": "Гоночная роль",
+                    "permissions": ["company.view"],
+                },
+            )
+            assert create.status_code == 303
+            role = next(
+                role
+                for role in await _roles(company_database, company_id)
+                if role.name == "Гоночная роль"
+            )
+
+        async with _client() as first, _client() as second:
+            await _login(first, email=OWNER_EMAIL)
+            await _login(second, email=OWNER_EMAIL)
+            first_csrf = _csrf_from_html(await first.get("/dashboard"))
+            second_csrf = _csrf_from_html(await second.get("/dashboard"))
+            delete_response, invite_response = await asyncio.gather(
+                first.post(
+                    f"/companies/{company_id}/roles/{role.id}/delete",
+                    data={"csrf_token": first_csrf},
+                ),
+                second.post(
+                    f"/companies/{company_id}/invitations",
+                    data={"csrf_token": second_csrf, "role_id": str(role.id)},
+                ),
+            )
+        statuses = sorted([delete_response.status_code, invite_response.status_code])
+        assert statuses in ([303, 404], [303, 409])
+        role_exists = any(item.id == role.id for item in await _roles(company_database, company_id))
+        role_invitations = [
+            invitation
+            for invitation in await _invitations(company_database, company_id)
+            if invitation.role_id == role.id
+        ]
+        if delete_response.status_code == 303:
+            assert role_exists is False
+            assert role_invitations == []
+        else:
+            assert delete_response.status_code == 409
+            assert invite_response.status_code == 303
+            assert role_exists is True
+            assert len(role_invitations) == 1
+            assert role_invitations[0].revoked_at is None
+            assert role_invitations[0].used_at is None
+
+    run_async(scenario())
+
+
+def test_delete_company_full_cleanup_preserves_users_sessions_and_other_company(
+    company_database: str,
+    run_async,
+) -> None:
+    async def scenario() -> None:
+        async with _client() as owner:
+            owner_csrf = await _signup_and_login(
+                owner,
+                email=OWNER_EMAIL,
+                display_name=OWNER_NAME,
+            )
+            target_id = await _create_company(owner, owner_csrf, "Полная удаляемая")
+            other_id = await _create_company(owner, owner_csrf, "Другая компания")
+            admin_role = await _role_by_key(company_database, target_id, "admin")
+            viewer_role = await _role_by_key(company_database, target_id, "viewer")
+            other_viewer = await _role_by_key(company_database, other_id, "viewer")
+            create_custom = await owner.post(
+                f"/companies/{target_id}/roles",
+                data={
+                    "csrf_token": owner_csrf,
+                    "name": "Пользовательская удаляемая",
+                    "permissions": ["company.view"],
+                },
+            )
+            assert create_custom.status_code == 303
+            custom_role = next(
+                role
+                for role in await _roles(company_database, target_id)
+                if role.name == "Пользовательская удаляемая"
+            )
+            _, admin_member_id = await _add_invited_member(
+                owner,
+                owner_csrf,
+                company_database,
+                target_id,
+                admin_role.id,
+                "full-admin@example.com",
+                "Администратор",
+            )
+            _, viewer_member_id = await _add_invited_member(
+                owner,
+                owner_csrf,
+                company_database,
+                target_id,
+                viewer_role.id,
+                "full-viewer@example.com",
+                "Наблюдатель",
+            )
+            assign_custom = await owner.post(
+                f"/companies/{target_id}/members/{viewer_member_id}/role",
+                data={"csrf_token": owner_csrf, "role_id": str(custom_role.id)},
+            )
+            assert assign_custom.status_code == 303
+
+            raw_active = await _invite(owner, owner_csrf, target_id, viewer_role.id)
+            raw_revoked = await _invite(owner, owner_csrf, target_id, viewer_role.id)
+            revoked_invitation = next(
+                invitation
+                for invitation in await _invitations(company_database, target_id)
+                if invitation.token_hash == hashlib.sha256(raw_revoked.encode()).hexdigest()
+            )
+            revoke = await owner.post(
+                f"/companies/{target_id}/invitations/{revoked_invitation.id}/revoke",
+                data={"csrf_token": owner_csrf},
+            )
+            assert revoke.status_code == 303
+            other_invite = await _invite(
+                owner,
+                owner_csrf,
+                other_id,
+                other_viewer.id,
+            )
+            assert other_invite and raw_active
+
+        owner_user = (await _users(company_database, OWNER_EMAIL))[0]
+        target_roles = await _roles(company_database, target_id)
+        target_role_ids = {role.id for role in target_roles}
+        other_roles_before = [
+            (role.id, role.name, role.system_key)
+            for role in await _roles(company_database, other_id)
+        ]
+        other_members_before = [
+            (member.id, member.user_id, member.role_id)
+            for member in await _members(company_database, other_id)
+        ]
+        other_invitations_before = [
+            (
+                invitation.id,
+                invitation.role_id,
+                invitation.used_at,
+                invitation.revoked_at,
+            )
+            for invitation in await _invitations(company_database, other_id)
+        ]
+        users_before = sorted(user.email for user in await _users(company_database))
+        assert len(await _invitations(company_database, target_id)) >= 4
+
+        async with _client() as owner_client:
+            await _login(owner_client, email=OWNER_EMAIL)
+            owner_client_csrf = _csrf_from_html(await owner_client.get("/dashboard"))
+            sessions_before = await _count_sessions(company_database)
+            deleted = await owner_client.post(
+                f"/companies/{target_id}/delete",
+                data={
+                    "csrf_token": owner_client_csrf,
+                    "confirm_name": "Полная удаляемая",
+                    "password": PASSWORD,
+                    "confirm": "1",
+                },
+            )
+            assert deleted.status_code == 303
+            assert deleted.headers["location"] == "/dashboard?company_deleted=1"
+            assert (await owner_client.get("/api/v1/users/me")).status_code == 200
+
+        assert await _company(company_database, target_id) is None
+        assert await _roles(company_database, target_id) == []
+        assert await _members(company_database, target_id) == []
+        assert await _invitations(company_database, target_id) == []
+        for role_id in target_role_ids:
+            assert await _permissions(company_database, role_id) == set()
+
+        assert sorted(user.email for user in await _users(company_database)) == users_before
+        assert await _count_sessions(company_database) == sessions_before
+        assert (await _users(company_database, "full-admin@example.com"))[0].id
+        assert (await _users(company_database, "full-viewer@example.com"))[0].id
+        owner_after = await _company(company_database, other_id)
+        assert owner_after is not None and owner_after.owner_id == owner_user.id
+        assert [
+            (role.id, role.name, role.system_key)
+            for role in await _roles(company_database, other_id)
+        ] == other_roles_before
+        assert [
+            (member.id, member.user_id, member.role_id)
+            for member in await _members(company_database, other_id)
+        ] == other_members_before
+        assert [
+            (
+                invitation.id,
+                invitation.role_id,
+                invitation.used_at,
+                invitation.revoked_at,
+            )
+            for invitation in await _invitations(company_database, other_id)
+        ] == other_invitations_before
+
+    run_async(scenario())
+
+
+def test_owner_role_is_reserved_and_cannot_grant_owner_powers(
+    company_database: str,
+    run_async,
+) -> None:
+    async def scenario() -> None:
+        async with _client() as owner:
+            owner_csrf = await _signup_and_login(owner, email=OWNER_EMAIL)
+            company_id = await _create_company(owner, owner_csrf, "Компания владельца")
+            owner_user = (await _users(company_database, OWNER_EMAIL))[0]
+            owner_role = await _role_by_key(company_database, company_id, "owner")
+            viewer_role = await _role_by_key(company_database, company_id, "viewer")
+            raw_invite = await _invite(owner, owner_csrf, company_id, viewer_role.id)
+            async with _client() as member:
+                member_csrf = await _signup_and_login(
+                    member,
+                    email="reserved-member@example.com",
+                    display_name="Обычный участник",
+                )
+                accepted = await _accept_invitation(member, member_csrf, raw_invite)
+                assert accepted.status_code == 303
+            member_user = (await _users(company_database, "reserved-member@example.com"))[0]
+            member_row = next(
+                member
+                for member in await _members(company_database, company_id)
+                if member.user_id == member_user.id
+            )
+            invitations_before = len(await _invitations(company_database, company_id))
+
+            assign_owner = await owner.post(
+                f"/companies/{company_id}/members/{member_row.id}/role",
+                data={"csrf_token": owner_csrf, "role_id": str(owner_role.id)},
+            )
+            assert assign_owner.status_code == 403
+            assert "Роль владельца нельзя назначить" in assign_owner.text
+
+            invite_owner = await owner.post(
+                f"/companies/{company_id}/invitations",
+                data={"csrf_token": owner_csrf, "role_id": str(owner_role.id)},
+            )
+            assert invite_owner.status_code == 403
+            assert len(await _invitations(company_database, company_id)) == invitations_before
+
+            edit_owner_role = await owner.post(
+                f"/companies/{company_id}/roles/{owner_role.id}",
+                data={
+                    "csrf_token": owner_csrf,
+                    "name": "Новый владелец",
+                    "permissions": sorted(ALL_PERMISSIONS),
+                },
+            )
+            assert edit_owner_role.status_code == 400
+            assert "Роль владельца нельзя изменять" in edit_owner_role.text
+            delete_owner_role = await owner.post(
+                f"/companies/{company_id}/roles/{owner_role.id}/delete",
+                data={"csrf_token": owner_csrf},
+            )
+            assert delete_owner_role.status_code == 400
+            assert "Системные роли нельзя удалять" in delete_owner_role.text
+            current_owner_role = await _role_by_key(company_database, company_id, "owner")
+            assert current_owner_role.name == "Владелец"
+            assert await _permissions(company_database, owner_role.id) == set(ALL_PERMISSIONS)
+
+            duplicate_owner_name = await owner.post(
+                f"/companies/{company_id}/roles",
+                data={
+                    "csrf_token": owner_csrf,
+                    "name": "владелец",
+                    "permissions": ["company.view"],
+                },
+            )
+            assert duplicate_owner_name.status_code == 409
+            system_key_attempt = await owner.post(
+                f"/companies/{company_id}/roles",
+                data={
+                    "csrf_token": owner_csrf,
+                    "name": "Попытка системной роли",
+                    "permissions": ["company.view"],
+                    "system_key": "owner",
+                },
+            )
+            assert system_key_attempt.status_code == 400
+            assert all(
+                role.name != "Попытка системной роли"
+                for role in await _roles(company_database, company_id)
+            )
+
+            async with _db_session(company_database) as db:
+                row = await db.get(CompanyMember, member_row.id)
+                assert row is not None
+                row.role_id = owner_role.id
+                await db.commit()
+
+            async with _client() as corrupt_member:
+                await _login(corrupt_member, email="reserved-member@example.com")
+                corrupt_csrf = _csrf_from_html(await corrupt_member.get("/dashboard"))
+                denied_page = await corrupt_member.get(f"/companies/{company_id}")
+                assert denied_page.status_code == 403
+                denied_settings = await corrupt_member.post(
+                    f"/companies/{company_id}/settings",
+                    data={
+                        "csrf_token": corrupt_csrf,
+                        "name": "Захват",
+                        "description": "",
+                    },
+                )
+                assert denied_settings.status_code == 403
+                denied_delete = await corrupt_member.post(
+                    f"/companies/{company_id}/delete",
+                    data={
+                        "csrf_token": corrupt_csrf,
+                        "confirm_name": "Компания владельца",
+                        "password": PASSWORD,
+                        "confirm": "1",
+                    },
+                )
+                assert denied_delete.status_code == 403
+            company = await _company(company_database, company_id)
+            assert company is not None and company.owner_id == owner_user.id
+
+    run_async(scenario())
+
+
+def test_role_permission_changes_apply_immediately_to_existing_session(
+    company_database: str,
+    run_async,
+) -> None:
+    async def scenario() -> None:
+        async with _client() as owner:
+            owner_csrf = await _signup_and_login(owner, email=OWNER_EMAIL)
+            company_id = await _create_company(owner, owner_csrf, "Компания прав")
+            viewer_role = await _role_by_key(company_database, company_id, "viewer")
+            raw_invite = await _invite(owner, owner_csrf, company_id, viewer_role.id)
+            async with _client() as member:
+                member_csrf = await _signup_and_login(
+                    member,
+                    email="permission-session@example.com",
+                    display_name="Участник прав",
+                )
+                accepted = await _accept_invitation(member, member_csrf, raw_invite)
+                assert accepted.status_code == 303
+                member_csrf = _csrf_from_html(await member.get(f"/companies/{company_id}"))
+                denied_before = await member.post(
+                    f"/companies/{company_id}/settings",
+                    data={
+                        "csrf_token": member_csrf,
+                        "name": "До изменения прав",
+                        "description": "",
+                    },
+                )
+                assert denied_before.status_code == 403
+
+                expanded = sorted(set(STANDARD_ROLE_PERMISSIONS["viewer"]) | {"company.edit"})
+                granted = await owner.post(
+                    f"/companies/{company_id}/roles/{viewer_role.id}",
+                    data={"csrf_token": owner_csrf, "permissions": expanded},
+                )
+                assert granted.status_code == 303
+                assert await _permissions(company_database, viewer_role.id) == set(expanded)
+                allowed_after = await member.post(
+                    f"/companies/{company_id}/settings",
+                    data={
+                        "csrf_token": member_csrf,
+                        "name": "После изменения прав",
+                        "description": "Доступно сразу",
+                    },
+                )
+                assert allowed_after.status_code == 303
+                company = await _company(company_database, company_id)
+                assert company is not None and company.name == "После изменения прав"
+
+                restored = sorted(STANDARD_ROLE_PERMISSIONS["viewer"])
+                revoked = await owner.post(
+                    f"/companies/{company_id}/roles/{viewer_role.id}",
+                    data={"csrf_token": owner_csrf, "permissions": restored},
+                )
+                assert revoked.status_code == 303
+                denied_after = await member.post(
+                    f"/companies/{company_id}/settings",
+                    data={
+                        "csrf_token": member_csrf,
+                        "name": "После отзыва прав",
+                        "description": "",
+                    },
+                )
+                assert denied_after.status_code == 403
+            company = await _company(company_database, company_id)
+            assert company is not None and company.name == "После изменения прав"
+
+    run_async(scenario())
+
+
+def test_invitation_rechecks_excluded_left_and_owner_revoked_inviters(
+    company_database: str,
+    run_async,
+) -> None:
+    async def scenario() -> None:
+        async with _client() as owner:
+            owner_csrf = await _signup_and_login(owner, email=OWNER_EMAIL)
+            company_id = await _create_company(owner, owner_csrf, "Компания отзыва")
+            admin_role = await _role_by_key(company_database, company_id, "admin")
+            viewer_role = await _role_by_key(company_database, company_id, "viewer")
+            _, inviter_b_member_id = await _add_invited_member(
+                owner,
+                owner_csrf,
+                company_database,
+                company_id,
+                admin_role.id,
+                "inviter-b@example.com",
+                "Приглашающий Б",
+            )
+            await _add_invited_member(
+                owner,
+                owner_csrf,
+                company_database,
+                company_id,
+                admin_role.id,
+                "inviter-d@example.com",
+                "Приглашающий Д",
+            )
+
+        async with _client() as inviter_b:
+            await _login(inviter_b, email="inviter-b@example.com")
+            inviter_b_csrf = _csrf_from_html(await inviter_b.get("/dashboard"))
+            response_b = await inviter_b.post(
+                f"/companies/{company_id}/invitations",
+                data={"csrf_token": inviter_b_csrf, "role_id": str(viewer_role.id)},
+            )
+            assert response_b.status_code == 303
+            excluded_token = _cookie_value(
+                _header_cookie(response_b, CREATED_INVITATION_COOKIE_NAME)
+            )
+
+        async with _client() as inviter_d:
+            await _login(inviter_d, email="inviter-d@example.com")
+            inviter_d_csrf = _csrf_from_html(await inviter_d.get("/dashboard"))
+            response_d = await inviter_d.post(
+                f"/companies/{company_id}/invitations",
+                data={"csrf_token": inviter_d_csrf, "role_id": str(viewer_role.id)},
+            )
+            assert response_d.status_code == 303
+            left_token = _cookie_value(_header_cookie(response_d, CREATED_INVITATION_COOKIE_NAME))
+            left_response = await inviter_d.post(
+                f"/companies/{company_id}/leave",
+                data={"csrf_token": inviter_d_csrf},
+            )
+            assert left_response.status_code == 303
+
+        async with _client() as owner:
+            await _login(owner, email=OWNER_EMAIL)
+            owner_csrf = _csrf_from_html(await owner.get("/dashboard"))
+            removed = await owner.post(
+                f"/companies/{company_id}/members/{inviter_b_member_id}/remove",
+                data={"csrf_token": owner_csrf},
+            )
+            assert removed.status_code == 303
+            revoked_token = await _invite(owner, owner_csrf, company_id, viewer_role.id)
+            revoked_invitation = next(
+                invitation
+                for invitation in await _invitations(company_database, company_id)
+                if invitation.token_hash == hashlib.sha256(revoked_token.encode()).hexdigest()
+            )
+            revoked = await owner.post(
+                f"/companies/{company_id}/invitations/{revoked_invitation.id}/revoke",
+                data={"csrf_token": owner_csrf},
+            )
+            assert revoked.status_code == 303
+
+        async with _client() as candidate:
+            candidate_csrf = await _signup_and_login(
+                candidate,
+                email="candidate-recheck@example.com",
+                display_name="Кандидат",
+            )
+            for token in (excluded_token, left_token, revoked_token):
+                response = await candidate.post(
+                    "/invitations/accept",
+                    data={"csrf_token": candidate_csrf, "token": token},
+                )
+                assert response.status_code == 400
+                assert "отозвано" in response.text
+            assert len(await _members(company_database, company_id)) == 1
+
+        invitations = await _invitations(company_database, company_id)
+        revoked_hashes = {
+            hashlib.sha256(token.encode()).hexdigest()
+            for token in (excluded_token, left_token, revoked_token)
+        }
+        checked = [
+            invitation for invitation in invitations if invitation.token_hash in revoked_hashes
+        ]
+        assert len(checked) == 3
+        assert all(invitation.revoked_at is not None for invitation in checked)
+        assert all(invitation.used_at is None for invitation in checked)
 
     run_async(scenario())

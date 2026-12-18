@@ -437,6 +437,8 @@ async def role_create(
 ) -> Response:
     form = await _read_form(request)
     _require_csrf(request, form)
+    if _form_string(form, "system_key"):
+        raise CompanyError("Нельзя задать системный идентификатор роли", status_code=400)
     data = _validate_model(
         RoleCreateData,
         {
@@ -491,6 +493,8 @@ async def role_update(
 ) -> Response:
     form = await _read_form(request)
     _require_csrf(request, form)
+    if _form_string(form, "system_key"):
+        raise CompanyError("Нельзя задать системный идентификатор роли", status_code=400)
     name_value = _form_string(form, "name") if "name" in form else None
     data = _validate_model(
         RoleUpdateData,

@@ -202,11 +202,28 @@ async def load_company_role_permissions_map(
 def _effective_permissions(
     company: Company,
     user_id: uuid.UUID,
+    role: CompanyRole,
     role_permissions: frozenset[str],
 ) -> frozenset[str]:
     if company.owner_id == user_id:
         return ALL_PERMISSIONS
+    if role.system_key == "owner":
+        return frozenset()
     return role_permissions
+
+
+async def _lock_company_for_update(db: AsyncSession, company_id: uuid.UUID) -> Company:
+    company = (
+        await db.execute(
+            select(Company)
+            .where(Company.id == company_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if company is None:
+        raise CompanyNotFoundError()
+    return company
 
 
 async def get_company_access(
@@ -231,13 +248,17 @@ async def get_company_access(
         return None
     company, member, role = row
     role_permissions = (
-        ALL_PERMISSIONS if company.owner_id == user_id else await load_role_permissions(db, role.id)
+        ALL_PERMISSIONS
+        if company.owner_id == user_id
+        else frozenset()
+        if role.system_key == "owner"
+        else await load_role_permissions(db, role.id)
     )
     return CompanyAccess(
         company=company,
         member=member,
         role=role,
-        permissions=_effective_permissions(company, user_id, role_permissions),
+        permissions=_effective_permissions(company, user_id, role, role_permissions),
     )
 
 
@@ -331,7 +352,7 @@ async def update_company(
 ) -> None:
     if not access.can(Permission.COMPANY_EDIT.value):
         raise PermissionDeniedError()
-    company = access.company
+    company = await _lock_company_for_update(db, access.company.id)
     company.name = data.name
     company.description = data.description
     company.updated_at = utc_now()
@@ -517,7 +538,7 @@ async def create_role(
     except UnknownPermissionError as exc:
         raise CompanyError("Указано неизвестное разрешение") from exc
     _check_role_grant_allowed(access, permissions, action="создать роль")
-    await db.execute(select(Company.id).where(Company.id == access.company.id).with_for_update())
+    await _lock_company_for_update(db, access.company.id)
     if await _role_name_exists(db, access.company.id, data.name):
         raise CompanyError("Роль с таким названием уже существует", status_code=409)
     now = utc_now()
@@ -550,7 +571,7 @@ async def update_role(
 ) -> None:
     if not access.can(Permission.ROLE_EDIT.value):
         raise PermissionDeniedError()
-    await db.execute(select(Company.id).where(Company.id == access.company.id).with_for_update())
+    await _lock_company_for_update(db, access.company.id)
     role, current_permissions = await get_company_role(db, access.company.id, role_id)
     if role.system_key == "owner":
         raise CompanyError("Роль владельца нельзя изменять", status_code=400)
@@ -600,6 +621,7 @@ async def delete_role(
 ) -> None:
     if not access.can(Permission.ROLE_DELETE.value):
         raise PermissionDeniedError()
+    await _lock_company_for_update(db, access.company.id)
     role, current_permissions = await get_company_role(db, access.company.id, role_id)
     if role.system_key is not None:
         raise CompanyError("Системные роли нельзя удалять", status_code=400)
@@ -658,6 +680,7 @@ async def assign_member_role(
 ) -> None:
     if not access.can(Permission.MEMBER_ASSIGN_ROLE.value):
         raise PermissionDeniedError()
+    await _lock_company_for_update(db, access.company.id)
     result = await db.execute(
         select(CompanyMember)
         .where(
@@ -728,6 +751,7 @@ async def remove_member(
 ) -> None:
     if not access.can(Permission.MEMBER_REMOVE.value):
         raise PermissionDeniedError()
+    await _lock_company_for_update(db, access.company.id)
     target_member = (
         await db.execute(
             select(CompanyMember)
@@ -927,6 +951,7 @@ async def create_invitation(
 ) -> tuple[CompanyInvitation, str]:
     if not access.can(Permission.MEMBER_INVITE.value):
         raise PermissionDeniedError()
+    await _lock_company_for_update(db, access.company.id)
     role, role_permissions = await get_company_role(db, access.company.id, data.role_id)
     if role.system_key == "owner":
         raise PermissionDeniedError("Нельзя пригласить с ролью владельца")
@@ -944,6 +969,12 @@ async def create_invitation(
     db.add(invitation)
     try:
         await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise CompanyError(
+            "Роль больше недоступна для приглашения",
+            status_code=409,
+        ) from exc
     except Exception:
         await db.rollback()
         raise
@@ -957,6 +988,7 @@ async def revoke_invitation(
 ) -> None:
     if not access.can(Permission.MEMBER_INVITE.value):
         raise PermissionDeniedError()
+    await _lock_company_for_update(db, access.company.id)
     invitation = (
         await db.execute(
             select(CompanyInvitation)
@@ -1078,15 +1110,38 @@ async def accept_invitation(
     if not token or len(token) > 256:
         raise CompanyNotFoundError("Приглашение не найдено или недействительно")
     try:
+        initial = (
+            await db.execute(
+                select(CompanyInvitation).where(
+                    CompanyInvitation.token_hash == hash_invitation_token(token)
+                )
+            )
+        ).scalar_one_or_none()
+        if initial is None:
+            raise CompanyNotFoundError("Приглашение не найдено или недействительно")
+
+        company = (
+            await db.execute(
+                select(Company)
+                .where(Company.id == initial.company_id)
+                .with_for_update(read=True)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if company is None:
+            raise CompanyNotFoundError()
+
         invitation = (
             await db.execute(
                 select(CompanyInvitation)
-                .where(CompanyInvitation.token_hash == hash_invitation_token(token))
+                .where(CompanyInvitation.id == initial.id)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
         if invitation is None:
             raise CompanyNotFoundError("Приглашение не найдено или недействительно")
+
         now = utc_now()
         if invitation.used_at is not None:
             raise CompanyError("Приглашение уже использовано", status_code=400)
@@ -1106,21 +1161,17 @@ async def accept_invitation(
         if existing is not None:
             raise CompanyError("Вы уже состоите в этой компании", status_code=409)
 
-        company = (
-            await db.execute(select(Company).where(Company.id == invitation.company_id))
-        ).scalar_one_or_none()
-        if company is None:
-            raise CompanyNotFoundError()
-        role = (
-            await db.execute(
-                select(CompanyRole).where(
-                    CompanyRole.id == invitation.role_id,
-                    CompanyRole.company_id == invitation.company_id,
-                )
+        try:
+            role, role_permissions = await get_company_role(
+                db,
+                invitation.company_id,
+                invitation.role_id,
             )
-        ).scalar_one_or_none()
-        if role is None:
-            raise CompanyError("Приглашение больше недействительно", status_code=400)
+        except CompanyError as exc:
+            raise CompanyError(
+                "Приглашение больше недействительно",
+                status_code=400,
+            ) from exc
         if role.system_key == "owner":
             raise PermissionDeniedError("Нельзя принять приглашение с ролью владельца")
 
@@ -1147,7 +1198,6 @@ async def accept_invitation(
                 "Приглашение больше недействительно: у пригласившего недостаточно прав",
                 status_code=400,
             )
-        role_permissions = await load_role_permissions(db, role.id)
         if company.owner_id != invitation.created_by and not permissions_are_strict_subset(
             role_permissions, inviter_permissions
         ):
