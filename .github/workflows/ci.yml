@@ -178,6 +178,12 @@ jobs:
                   "company_roles",
                   "company_role_permissions",
                   "company_invitations",
+                  "projects",
+                  "project_members",
+                  "boards",
+                  "board_columns",
+                  "tasks",
+                  "task_events",
               }
               missing = expected - tables
               if missing:
