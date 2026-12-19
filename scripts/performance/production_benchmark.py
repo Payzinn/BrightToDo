@@ -727,7 +727,7 @@ def render_markdown(result: dict[str, Any]) -> str:
         f"- Base URL: `{result['base_url']}`, HTTPS/WSS через Caddy, один worker приложения.",
         f"- Runner: `{result['environment']['runner']}`, "
         f"Python `{result['environment']['python']}`.",
-        f"- Данные: seed.py, доска {result['phases']['tiers'][0]} задач для тарифов; "
+        f"- Данные: seed.py, доска {result['tiers'][0]['board_size']} задач для тарифов; "
         "расширенная проверка — доска 1000 задач.",
         f"- Ошибки сценария: `{result['errors']}`.",
         "",
