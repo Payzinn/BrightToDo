@@ -3,11 +3,18 @@
 {% block title %}Новая компания — BrightToDo{% endblock %}
 
 {% block content %}
-<main class="card card-form">
-    <div class="topbar"><a href="/dashboard">← Личный кабинет</a></div>
-    <p class="eyebrow">Новая компания</p>
-    <h1>Создание компании</h1>
+<div class="page-header">
+    <div>
+        <p class="eyebrow">Новая компания</p>
+        <h1>Создание компании</h1>
+        <p class="lead">Укажите название и короткое описание — участников и роли можно настроить позже.</p>
+    </div>
+    <div class="page-header-actions">
+        <a class="button button-secondary" href="/dashboard">← В личный кабинет</a>
+    </div>
+</div>
 
+<section class="card panel form-card">
     <form class="form" method="post" action="/companies">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
@@ -30,7 +37,7 @@
                 id="description"
                 name="description"
                 maxlength="500"
-                rows="3"
+                rows="4"
                 placeholder="Кратко о компании"
             ></textarea>
         </div>
@@ -40,5 +47,5 @@
             <a class="button button-secondary" href="/dashboard">Отмена</a>
         </div>
     </form>
-</main>
+</section>
 {% endblock %}

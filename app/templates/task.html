@@ -3,122 +3,147 @@
 {% block title %}{{ task.title }} — BrightToDo{% endblock %}
 
 {% block content %}
-<main class="card card-wide">
-    <div class="topbar">
-        <a href="/projects/{{ access.project_access.project.id }}">← {{ access.project_access.project.name }}</a>
-    </div>
-    <p class="eyebrow">Задача</p>
-    <h1>{{ task.title }}</h1>
-    <p class="muted">
-        Колонка: <strong>{{ current_column.name if current_column else "—" }}</strong>
-        · Позиция: {{ task.position }}
-        · Версия: {{ task.version }}
-        {% if task.archived_at %} · <span class="badge">в архиве</span>{% endif %}
-    </p>
-    <dl class="details">
-        <dt>Приоритет</dt>
-        <dd>
-            {% if task.priority == "low" %}Низкий{% elif task.priority == "high" %}Высокий{% elif task.priority == "urgent" %}Срочный{% else %}Обычный{% endif %}
-        </dd>
-        <dt>Срок</dt>
-        <dd>{{ task.due_date or "Не задан" }}</dd>
-        <dt>Исполнитель</dt>
-        <dd>{{ assignee_label or "Не назначен" }}</dd>
-        <dt>Завершена</dt>
-        <dd>{{ task.completed_at.strftime("%d.%m.%Y %H:%M UTC") if task.completed_at else "Нет" }}</dd>
-    </dl>
-    <div class="task-description">{{ task.description or "Описание не задано." }}</div>
-
-    {% if success_message %}
-        <div class="alert alert-success" role="status">{{ success_message }}</div>
-    {% endif %}
-    {% if project_archived %}
-        <div class="alert alert-info" role="status">
-            Проект в архиве: изменение задачи недоступно до восстановления проекта.
+<div class="page-header task-header">
+    <div>
+        <p class="eyebrow">Задача</p>
+        <h1>{{ task.title }}</h1>
+        <div class="meta-row">
+            <span class="badge">Колонка: <strong>{{ current_column.name if current_column else "—" }}</strong></span>
+            <span class="badge">Позиция: {{ task.position }}</span>
+            <span class="badge">Версия: {{ task.version }}</span>
+            {% if task.archived_at %}<span class="badge badge-warn">в архиве</span>{% endif %}
+            {% if task.completed_at %}<span class="badge badge-success">завершена</span>{% endif %}
         </div>
-    {% endif %}
+    </div>
+    <div class="page-header-actions">
+        <a class="button button-secondary" href="/projects/{{ access.project_access.project.id }}">← {{ access.project_access.project.name }}</a>
+    </div>
+</div>
 
-    {% if not project_archived %}
-        {% if can_edit %}
-            <section class="section">
-                <h2>Редактирование</h2>
-                <form class="form" method="post" action="/tasks/{{ task.id }}/edit">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                    <input type="hidden" name="expected_task_version" value="{{ task.version }}">
-                    <div class="field">
-                        <label for="task_title">Название</label>
-                        <input id="task_title" name="title" type="text" maxlength="150" value="{{ task.title }}" required>
-                    </div>
-                    <div class="field">
-                        <label for="task_description">Описание</label>
-                        <textarea id="task_description" name="description" maxlength="10000" rows="4">{{ task.description or "" }}</textarea>
-                    </div>
-                    <div class="field">
-                        <label for="task_priority">Приоритет</label>
-                        <select id="task_priority" name="priority">
-                            <option value="low" {% if task.priority == "low" %}selected{% endif %}>Низкий</option>
-                            <option value="normal" {% if task.priority == "normal" %}selected{% endif %}>Обычный</option>
-                            <option value="high" {% if task.priority == "high" %}selected{% endif %}>Высокий</option>
-                            <option value="urgent" {% if task.priority == "urgent" %}selected{% endif %}>Срочный</option>
-                        </select>
-                    </div>
-                    <div class="field">
-                        <label for="task_due_date">Срок</label>
-                        <input id="task_due_date" name="due_date" type="date" value="{{ task.due_date or '' }}">
-                    </div>
-                    <button class="button" type="submit">Сохранить задачу</button>
-                </form>
-            </section>
+{% if success_message %}
+    <div class="alert alert-success" role="status">{{ success_message }}</div>
+{% endif %}
+{% if project_archived %}
+    <div class="alert alert-info" role="status">
+        Проект в архиве: изменение задачи недоступно до восстановления проекта.
+    </div>
+{% endif %}
+{% if task.archived_at %}
+    <div class="alert alert-info" role="status">
+        Задача в архиве. Восстановите её, чтобы вернуть на доску.
+    </div>
+{% endif %}
+
+<div class="task-layout">
+    <div class="task-main">
+        <section class="card panel">
+            <h2>Описание</h2>
+            <dl class="details task-details">
+                <dt>Приоритет</dt>
+                <dd>
+                    <span class="priority-badge priority-{{ task.priority }}">
+                        {{ priority_labels.get(task.priority, task.priority) }}
+                    </span>
+                </dd>
+                <dt>Срок</dt>
+                <dd>{{ task.due_date.strftime("%d.%m.%Y") if task.due_date else "Не задан" }}</dd>
+                <dt>Исполнитель</dt>
+                <dd>{{ assignee_label or "Не назначен" }}</dd>
+                <dt>Завершена</dt>
+                <dd>{{ task.completed_at.strftime("%d.%m.%Y %H:%M UTC") if task.completed_at else "Нет" }}</dd>
+                <dt>Создана</dt>
+                <dd>{{ task.created_at.strftime("%d.%m.%Y %H:%M UTC") }}</dd>
+            </dl>
+            <div class="task-description">{{ task.description or "Описание не задано." }}</div>
+        </section>
+
+        {% if not project_archived %}
+            {% if can_edit %}
+                <section class="card panel">
+                    <h2>Редактирование</h2>
+                    <form class="form" method="post" action="/tasks/{{ task.id }}/edit">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <input type="hidden" name="expected_task_version" value="{{ task.version }}">
+                        <div class="field">
+                            <label for="task_title">Название</label>
+                            <input id="task_title" name="title" type="text" maxlength="150" value="{{ task.title }}" required>
+                        </div>
+                        <div class="field">
+                            <label for="task_description">Описание</label>
+                            <textarea id="task_description" name="description" maxlength="10000" rows="4">{{ task.description or "" }}</textarea>
+                        </div>
+                        <div class="field-row">
+                            <div class="field">
+                                <label for="task_priority">Приоритет</label>
+                                <select id="task_priority" name="priority">
+                                    <option value="low" {% if task.priority == "low" %}selected{% endif %}>Низкий</option>
+                                    <option value="normal" {% if task.priority == "normal" %}selected{% endif %}>Обычный</option>
+                                    <option value="high" {% if task.priority == "high" %}selected{% endif %}>Высокий</option>
+                                    <option value="urgent" {% if task.priority == "urgent" %}selected{% endif %}>Срочный</option>
+                                </select>
+                            </div>
+                            <div class="field">
+                                <label for="task_due_date">Срок</label>
+                                <input id="task_due_date" name="due_date" type="date" value="{{ task.due_date or '' }}">
+                            </div>
+                        </div>
+                        <div class="actions">
+                            <button class="button" type="submit">Сохранить задачу</button>
+                        </div>
+                    </form>
+                </section>
+            {% endif %}
+
+            {% if can_assign %}
+                <section class="card panel">
+                    <h2>Исполнитель</h2>
+                    <form class="form form-inline-card" method="post" action="/tasks/{{ task.id }}/assign">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <input type="hidden" name="expected_task_version" value="{{ task.version }}">
+                        <div class="field">
+                            <label for="assignee_member_id">Назначить исполнителя</label>
+                            <select id="assignee_member_id" name="assignee_member_id">
+                                <option value="">Не назначен</option>
+                                {% for member in company_members %}
+                                    <option value="{{ member.id }}" {% if task.assignee_member_id == member.id %}selected{% endif %}>
+                                        {{ member.display_label }} — {{ member.role_name }}
+                                    </option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <button class="button button-secondary" type="submit">Сохранить исполнителя</button>
+                    </form>
+                </section>
+            {% endif %}
+
+            {% if can_move and not task.archived_at %}
+                <section class="card panel">
+                    <h2>Перемещение</h2>
+                    <p class="muted">Альтернативный способ изменить колонку и позицию задачи без перетаскивания.</p>
+                    <form class="form form-inline-card" method="post" action="/tasks/{{ task.id }}/move">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <input type="hidden" name="expected_task_version" value="{{ task.version }}">
+                        <input type="hidden" name="expected_board_version" value="{{ board.version }}">
+                        <div class="field">
+                            <label for="target_column_id">Колонка</label>
+                            <select id="target_column_id" name="target_column_id" required>
+                                {% for column in columns %}
+                                    <option value="{{ column.id }}" {% if column.id == task.column_id %}selected{% endif %}>{{ column.name }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="field field-narrow">
+                            <label for="target_position">Позиция (с нуля)</label>
+                            <input id="target_position" name="target_position" type="number" min="0" value="{{ task.position }}" required>
+                        </div>
+                        <button class="button button-secondary" type="submit">Переместить</button>
+                    </form>
+                </section>
+            {% endif %}
         {% endif %}
 
-        {% if can_assign %}
-            <section class="section">
-                <h2>Исполнитель</h2>
-                <form class="form form-compact" method="post" action="/tasks/{{ task.id }}/assign">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                    <input type="hidden" name="expected_task_version" value="{{ task.version }}">
-                    <div class="field">
-                        <label for="assignee_member_id">Назначить исполнителя</label>
-                        <select id="assignee_member_id" name="assignee_member_id">
-                            <option value="">Не назначен</option>
-                            {% for member in company_members %}
-                                <option value="{{ member.id }}" {% if task.assignee_member_id == member.id %}selected{% endif %}>
-                                    {{ member.display_label }} — {{ member.role_name }}
-                                </option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <button class="button button-secondary" type="submit">Сохранить исполнителя</button>
-                </form>
-            </section>
-        {% endif %}
-
-        {% if can_move and not task.archived_at %}
-            <section class="section">
-                <h2>Перемещение</h2>
-                <form class="form form-compact" method="post" action="/tasks/{{ task.id }}/move">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                    <input type="hidden" name="expected_task_version" value="{{ task.version }}">
-                    <input type="hidden" name="expected_board_version" value="{{ board.version }}">
-                    <div class="field">
-                        <label for="target_column_id">Колонка</label>
-                        <select id="target_column_id" name="target_column_id" required>
-                            {% for column in columns %}
-                                <option value="{{ column.id }}" {% if column.id == task.column_id %}selected{% endif %}>{{ column.name }}</option>
-                            {% endfor %}
-                        </select>
-                    </div>
-                    <div class="field">
-                        <label for="target_position">Позиция (с нуля)</label>
-                        <input id="target_position" name="target_position" type="number" min="0" value="{{ task.position }}" required>
-                    </div>
-                    <button class="button button-secondary" type="submit">Переместить</button>
-                </form>
-            </section>
-        {% endif %}
-
-        {% if can_edit %}
-            <section class="section">
+        {% if can_edit and not project_archived %}
+            <section class="card panel">
                 <h2>Архив задачи</h2>
                 {% if task.archived_at %}
                     <form method="post" action="/tasks/{{ task.id }}/restore">
@@ -136,8 +161,8 @@
             </section>
         {% endif %}
 
-        {% if can_delete %}
-            <section class="section">
+        {% if can_delete and not project_archived %}
+            <section class="card panel panel-danger">
                 <h2>Удаление задачи</h2>
                 <form class="form" method="post" action="/tasks/{{ task.id }}/delete">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -146,49 +171,54 @@
                         <input type="checkbox" name="confirm" value="1" required>
                         <span>Подтверждаю окончательное удаление задачи</span>
                     </label>
-                    <button class="button button-danger" type="submit">Удалить задачу</button>
+                    <div class="actions">
+                        <button class="button button-danger" type="submit">Удалить задачу</button>
+                    </div>
                 </form>
             </section>
         {% endif %}
-    {% endif %}
+    </div>
 
-    <section class="section" id="history">
-        <h2>История изменений</h2>
-        {% if history.items %}
-            <ul class="item-list">
-                {% for event in history.items %}
-                    <li class="item-row">
-                        <div>
-                            <div class="item-title">{{ event_labels.get(event.event_type, event.event_type) }}</div>
-                            <div class="muted">
-                                {{ event.created_at.strftime("%d.%m.%Y %H:%M UTC") }}
-                                · {{ event.actor_label or "Система" }}
-                            </div>
-                            {% if event.changes %}
+    <aside class="task-aside">
+        <section class="card panel" id="history">
+            <h2>История изменений</h2>
+            {% if history.items %}
+                <ul class="history-list">
+                    {% for event in history.items %}
+                        <li class="history-item">
+                            <div class="history-dot" aria-hidden="true"></div>
+                            <div>
+                                <div class="item-title">{{ event_labels.get(event.event_type, event.event_type) }}</div>
                                 <div class="muted">
-                                    {% for key, value in event.changes.items() %}
-                                        {{ change_labels.get(key, key) }}: {{ value }}{% if not loop.last %} · {% endif %}
-                                    {% endfor %}
+                                    {{ event.created_at.strftime("%d.%m.%Y %H:%M UTC") }}
+                                    · {{ event.actor_label or "Система" }}
                                 </div>
-                            {% endif %}
-                        </div>
-                    </li>
-                {% endfor %}
-            </ul>
-        {% else %}
-            <p class="muted">История пока пуста.</p>
-        {% endif %}
-        {% if history_total_pages > 1 %}
-            <nav class="pagination" aria-label="Страницы истории">
-                {% if history_page > 1 %}
-                    <a href="/tasks/{{ task.id }}?history_page={{ history_page - 1 }}#history">← Назад</a>
-                {% endif %}
-                <span>Страница {{ history_page }} из {{ history_total_pages }}</span>
-                {% if history_page < history_total_pages %}
-                    <a href="/tasks/{{ task.id }}?history_page={{ history_page + 1 }}#history">Вперёд →</a>
-                {% endif %}
-            </nav>
-        {% endif %}
-    </section>
-</main>
+                                {% if event.changes %}
+                                    <div class="history-changes">
+                                        {% for key, value in event.changes.items() %}
+                                            <span class="history-change">{{ change_labels.get(key, key) }}: {{ value }}</span>
+                                        {% endfor %}
+                                    </div>
+                                {% endif %}
+                            </div>
+                        </li>
+                    {% endfor %}
+                </ul>
+            {% else %}
+                <p class="muted">История пока пуста.</p>
+            {% endif %}
+            {% if history_total_pages > 1 %}
+                <nav class="pagination" aria-label="Страницы истории">
+                    {% if history_page > 1 %}
+                        <a class="button button-secondary button-small" href="/tasks/{{ task.id }}?history_page={{ history_page - 1 }}#history">← Назад</a>
+                    {% endif %}
+                    <span>Страница {{ history_page }} из {{ history_total_pages }}</span>
+                    {% if history_page < history_total_pages %}
+                        <a class="button button-secondary button-small" href="/tasks/{{ task.id }}?history_page={{ history_page + 1 }}#history">Вперёд →</a>
+                    {% endif %}
+                </nav>
+            {% endif %}
+        </section>
+    </aside>
+</div>
 {% endblock %}

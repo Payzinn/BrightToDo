@@ -3,11 +3,18 @@
 {% block title %}{% if role %}Изменение роли{% else %}Новая роль{% endif %} — BrightToDo{% endblock %}
 
 {% block content %}
-<main class="card card-form">
-    <div class="topbar"><a href="/companies/{{ company.id }}">← {{ company.name }}</a></div>
-    <p class="eyebrow">Роль</p>
-    <h1>{% if role %}Изменение роли{% else %}Новая роль{% endif %}</h1>
+<div class="page-header">
+    <div>
+        <p class="eyebrow">Роль · {{ company.name }}</p>
+        <h1>{% if role %}Изменение роли{% else %}Новая роль{% endif %}</h1>
+        <p class="lead">Отметьте разрешения, которые должны быть доступны участникам с этой ролью.</p>
+    </div>
+    <div class="page-header-actions">
+        <a class="button button-secondary" href="/companies/{{ company.id }}">← {{ company.name }}</a>
+    </div>
+</div>
 
+<section class="card panel form-card">
     <form
         class="form"
         method="post"
@@ -63,5 +70,5 @@
             <a class="button button-secondary" href="/companies/{{ company.id }}">Отмена</a>
         </div>
     </form>
-</main>
+</section>
 {% endblock %}

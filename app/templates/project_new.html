@@ -3,11 +3,18 @@
 {% block title %}Новый проект — BrightToDo{% endblock %}
 
 {% block content %}
-<main class="card card-form">
-    <div class="topbar"><a href="/companies/{{ company.id }}">← {{ company.name }}</a></div>
-    <p class="eyebrow">Новый проект</p>
-    <h1>Создание проекта</h1>
+<div class="page-header">
+    <div>
+        <p class="eyebrow">Новый проект</p>
+        <h1>Создание проекта</h1>
+        <p class="lead">Проект появится в компании «{{ company.name }}» вместе с готовой доской из четырёх колонок.</p>
+    </div>
+    <div class="page-header-actions">
+        <a class="button button-secondary" href="/companies/{{ company.id }}">← {{ company.name }}</a>
+    </div>
+</div>
 
+<section class="card panel form-card">
     <form class="form" method="post" action="/companies/{{ company.id }}/projects">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="field">
@@ -30,5 +37,5 @@
             <a class="button button-secondary" href="/companies/{{ company.id }}">Отмена</a>
         </div>
     </form>
-</main>
+</section>
 {% endblock %}

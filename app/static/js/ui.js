@@ -1,0 +1,536 @@
+import { apiRequest } from "./api.js";
+
+const FOCUSABLE_SELECTOR = [
+    "a[href]",
+    "button:not([disabled])",
+    "input:not([disabled]):not([type='hidden'])",
+    "select:not([disabled])",
+    "textarea:not([disabled])",
+    "[tabindex]:not([tabindex='-1'])",
+].join(",");
+
+const COLLAPSE_STORAGE_KEY = "brighttodo.sidebarCollapsed";
+
+export function showToast(message, options = {}) {
+    const { type = "info", duration = 5000 } = options;
+    const region = document.getElementById("toast-region");
+    if (!region) {
+        return;
+    }
+    while (region.children.length >= 4) {
+        region.firstElementChild.remove();
+    }
+    const toast = document.createElement("div");
+    toast.className = `toast toast-${type}`;
+    toast.setAttribute("role", type === "error" ? "alert" : "status");
+
+    const text = document.createElement("span");
+    text.className = "toast-message";
+    text.textContent = message;
+
+    const closeButton = document.createElement("button");
+    closeButton.type = "button";
+    closeButton.className = "toast-close";
+    closeButton.setAttribute("aria-label", "Закрыть уведомление");
+    closeButton.textContent = "×";
+
+    let timer = null;
+    const remove = () => {
+        if (timer) {
+            window.clearTimeout(timer);
+        }
+        if (!toast.isConnected) {
+            return;
+        }
+        toast.classList.add("is-leaving");
+        window.setTimeout(() => toast.remove(), 180);
+    };
+    closeButton.addEventListener("click", remove);
+    toast.addEventListener("mouseenter", () => {
+        if (timer) {
+            window.clearTimeout(timer);
+            timer = null;
+        }
+    });
+    toast.addEventListener("mouseleave", () => {
+        if (!timer && duration > 0) {
+            timer = window.setTimeout(remove, 1800);
+        }
+    });
+
+    toast.append(text, closeButton);
+    region.append(toast);
+    if (duration > 0) {
+        timer = window.setTimeout(remove, duration);
+    }
+    return toast;
+}
+
+function readCollapsedPreference() {
+    try {
+        return window.localStorage.getItem(COLLAPSE_STORAGE_KEY) === "1";
+    } catch {
+        return false;
+    }
+}
+
+function storeCollapsedPreference(collapsed) {
+    try {
+        window.localStorage.setItem(COLLAPSE_STORAGE_KEY, collapsed ? "1" : "0");
+    } catch {
+        // localStorage may be unavailable; collapse still works for the session.
+    }
+}
+
+function getFocusable(dialog) {
+    return Array.from(dialog.querySelectorAll(FOCUSABLE_SELECTOR)).filter((element) => {
+        if (element.hasAttribute("hidden") || element.closest("[hidden]")) {
+            return false;
+        }
+        if (element.getClientRects().length === 0) {
+            return false;
+        }
+        return true;
+    });
+}
+
+export function trapFocusWithin(container, event) {
+    if (event.key !== "Tab") {
+        return;
+    }
+    const focusable = getFocusable(container);
+    if (focusable.length === 0) {
+        event.preventDefault();
+        return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    if (event.shiftKey) {
+        if (active === first || !container.contains(active)) {
+            event.preventDefault();
+            last.focus();
+        }
+    } else if (active === last || !container.contains(active)) {
+        event.preventDefault();
+        first.focus();
+    }
+}
+
+export function openDialog(dialog, { focus = null } = {}) {
+    if (!dialog || dialog.open) {
+        return;
+    }
+    dialog._previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (typeof dialog.showModal === "function") {
+        dialog.showModal();
+    } else {
+        dialog.setAttribute("open", "");
+    }
+    const target =
+        focus ||
+        dialog.querySelector("[autofocus]") ||
+        getFocusable(dialog).find((element) => !element.classList.contains("modal-close")) ||
+        getFocusable(dialog)[0];
+    if (target instanceof HTMLElement) {
+        window.requestAnimationFrame(() => {
+            if (dialog.open && document.contains(target)) {
+                target.focus();
+            }
+        });
+    }
+}
+
+export function closeDialog(dialog) {
+    if (!dialog || !dialog.open) {
+        return;
+    }
+    const previous = dialog._previousFocus;
+    if (typeof dialog.close === "function") {
+        dialog.close();
+    } else {
+        dialog.removeAttribute("open");
+    }
+    dialog._previousFocus = null;
+    if (previous instanceof HTMLElement && previous.isConnected) {
+        window.requestAnimationFrame(() => previous.focus());
+    }
+}
+
+export function bindModal(dialog, { onRequestClose } = {}) {
+    if (!dialog) {
+        return;
+    }
+    const requestClose = () => {
+        if (typeof onRequestClose === "function") {
+            onRequestClose();
+        } else {
+            closeDialog(dialog);
+        }
+    };
+    dialog.addEventListener("cancel", (event) => {
+        event.preventDefault();
+        requestClose();
+    });
+    dialog.addEventListener("click", (event) => {
+        if (event.target === dialog) {
+            requestClose();
+        }
+    });
+    dialog.addEventListener("keydown", (event) => trapFocusWithin(dialog, event));
+}
+
+export function confirmDialog({
+    title = "Подтвердите действие",
+    message = "",
+    confirmLabel = "Подтвердить",
+    cancelLabel = "Отмена",
+    danger = false,
+} = {}) {
+    return new Promise((resolve) => {
+        const dialog = document.createElement("dialog");
+        dialog.className = "modal confirm-modal";
+        dialog.setAttribute("aria-labelledby", "confirm-dialog-title");
+
+        const card = document.createElement("div");
+        card.className = "modal-card";
+
+        const header = document.createElement("header");
+        header.className = "modal-header";
+        const heading = document.createElement("h2");
+        heading.id = "confirm-dialog-title";
+        heading.textContent = title;
+        header.append(heading);
+
+        const body = document.createElement("div");
+        body.className = "modal-body";
+        const text = document.createElement("p");
+        text.className = "confirm-message";
+        text.textContent = message;
+        body.append(text);
+
+        const footer = document.createElement("footer");
+        footer.className = "modal-footer";
+        const cancelButton = document.createElement("button");
+        cancelButton.type = "button";
+        cancelButton.className = "button button-secondary";
+        cancelButton.textContent = cancelLabel;
+        const confirmButton = document.createElement("button");
+        confirmButton.type = "button";
+        confirmButton.className = danger ? "button button-danger" : "button";
+        confirmButton.textContent = confirmLabel;
+        footer.append(cancelButton, confirmButton);
+
+        card.append(header, body, footer);
+        dialog.append(card);
+        document.body.append(dialog);
+
+        let settled = false;
+        const finish = (result) => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            if (dialog.open) {
+                dialog.close();
+            }
+            dialog.remove();
+            resolve(result);
+        };
+        cancelButton.addEventListener("click", () => finish(false));
+        confirmButton.addEventListener("click", () => finish(true));
+        dialog.addEventListener("cancel", (event) => {
+            event.preventDefault();
+            finish(false);
+        });
+        dialog.addEventListener("click", (event) => {
+            if (event.target === dialog) {
+                finish(false);
+            }
+        });
+        dialog.addEventListener("keydown", (event) => trapFocusWithin(dialog, event));
+
+        openDialog(dialog, { focus: cancelButton });
+    });
+}
+
+function createSvgIcon(width = 18, height = 18, path = "") {
+    const namespace = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(namespace, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("width", String(width));
+    svg.setAttribute("height", String(height));
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    const pathElement = document.createElementNS(namespace, "path");
+    pathElement.setAttribute("d", path);
+    pathElement.setAttribute("fill", "none");
+    pathElement.setAttribute("stroke", "currentColor");
+    pathElement.setAttribute("stroke-width", "2");
+    pathElement.setAttribute("stroke-linecap", "round");
+    pathElement.setAttribute("stroke-linejoin", "round");
+    svg.append(pathElement);
+    return svg;
+}
+
+function renderLazyCompanySwitcher(container, companies) {
+    container.replaceChildren();
+    const details = document.createElement("details");
+    details.className = "company-switch";
+
+    const summary = document.createElement("summary");
+    summary.className = "company-switch-trigger";
+    summary.setAttribute("aria-label", "Переключить компанию");
+    const avatar = document.createElement("span");
+    avatar.className = "company-avatar";
+    avatar.setAttribute("aria-hidden", "true");
+    avatar.textContent = "К";
+    const textWrap = document.createElement("span");
+    textWrap.className = "company-switch-text";
+    const caption = document.createElement("span");
+    caption.className = "company-switch-caption";
+    caption.textContent = "Компания";
+    const name = document.createElement("span");
+    name.className = "company-switch-name";
+    name.textContent = "Выбрать компанию";
+    textWrap.append(caption, name);
+    const chevron = createSvgIcon(16, 16, "M7 10l5 5 5-5");
+    chevron.classList.add("company-switch-chevron");
+    summary.append(avatar, textWrap, chevron);
+
+    const menu = document.createElement("div");
+    menu.className = "company-switch-menu";
+    if (companies.length > 0) {
+        const title = document.createElement("p");
+        title.className = "company-switch-menu-title";
+        title.textContent = "Мои компании";
+        const list = document.createElement("ul");
+        list.className = "company-switch-list";
+        for (const company of companies) {
+            const item = document.createElement("li");
+            const link = document.createElement("a");
+            link.className = "company-option";
+            link.href = `/companies/${encodeURIComponent(company.id)}`;
+            const optionName = document.createElement("span");
+            optionName.className = "company-option-name";
+            optionName.textContent = company.name;
+            const meta = document.createElement("span");
+            meta.className = "company-option-meta";
+            meta.textContent = company.is_owner
+                ? `${company.role_name} · владелец`
+                : company.role_name;
+            link.append(optionName, meta);
+            item.append(link);
+            list.append(item);
+        }
+        menu.append(title, list);
+    } else {
+        const empty = document.createElement("p");
+        empty.className = "company-switch-empty";
+        empty.textContent = "Вы пока не состоите в компаниях.";
+        menu.append(empty);
+    }
+    const allLink = document.createElement("a");
+    allLink.className = "company-switch-all";
+    allLink.href = "/dashboard";
+    allLink.textContent = "Все компании";
+    menu.append(allLink);
+
+    details.append(summary, menu);
+    container.append(details);
+}
+
+export function initSidebar() {
+    const shell = document.querySelector("[data-app-shell]");
+    if (!shell) {
+        return;
+    }
+    const sidebar = shell.querySelector("[data-sidebar]");
+    const toggle = shell.querySelector("[data-sidebar-toggle]");
+    const backdrop = shell.querySelector("[data-sidebar-backdrop]");
+    const collapseButton = shell.querySelector("[data-sidebar-collapse]");
+    const mediaQuery = window.matchMedia("(min-width: 1024px)");
+
+    let drawerOpen = false;
+    const isDesktop = () => mediaQuery.matches;
+
+    const closeDrawer = ({ restoreFocus = true } = {}) => {
+        if (!drawerOpen) {
+            return;
+        }
+        drawerOpen = false;
+        shell.classList.remove("sidebar-open");
+        document.body.classList.remove("drawer-open");
+        if (toggle) {
+            toggle.setAttribute("aria-expanded", "false");
+            toggle.setAttribute("aria-label", "Открыть меню");
+            if (restoreFocus) {
+                toggle.focus();
+            }
+        }
+    };
+
+    const openDrawer = () => {
+        if (drawerOpen || isDesktop()) {
+            return;
+        }
+        drawerOpen = true;
+        shell.classList.add("sidebar-open");
+        document.body.classList.add("drawer-open");
+        if (toggle) {
+            toggle.setAttribute("aria-expanded", "true");
+            toggle.setAttribute("aria-label", "Закрыть меню");
+        }
+        const firstLink = sidebar ? sidebar.querySelector("a[href], button:not([disabled])") : null;
+        if (firstLink instanceof HTMLElement) {
+            window.requestAnimationFrame(() => firstLink.focus());
+        }
+    };
+
+    if (toggle) {
+        toggle.addEventListener("click", () => {
+            if (drawerOpen) {
+                closeDrawer();
+            } else {
+                openDrawer();
+            }
+        });
+    }
+    if (backdrop) {
+        backdrop.addEventListener("click", () => closeDrawer());
+    }
+    if (sidebar) {
+        sidebar.addEventListener("click", (event) => {
+            const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+            if (link && !isDesktop()) {
+                closeDrawer({ restoreFocus: false });
+            }
+        });
+        sidebar.addEventListener("keydown", (event) => {
+            if (!drawerOpen) {
+                return;
+            }
+            if (event.key === "Escape") {
+                event.preventDefault();
+                closeDrawer();
+                return;
+            }
+            trapFocusWithin(sidebar, event);
+        });
+    }
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && drawerOpen) {
+            closeDrawer();
+        }
+    });
+
+    const applyCollapsed = (collapsed) => {
+        shell.classList.toggle("sidebar-collapsed", collapsed);
+        if (collapseButton) {
+            collapseButton.setAttribute("aria-expanded", collapsed ? "false" : "true");
+            collapseButton.setAttribute("aria-label", collapsed ? "Развернуть боковую панель" : "Свернуть боковую панель");
+            collapseButton.setAttribute("title", collapsed ? "Развернуть панель" : "Свернуть панель");
+        }
+    };
+    applyCollapsed(readCollapsedPreference());
+    if (collapseButton) {
+        collapseButton.addEventListener("click", () => {
+            const next = !shell.classList.contains("sidebar-collapsed");
+            applyCollapsed(next);
+            storeCollapsedPreference(next);
+        });
+    }
+    const handleViewportChange = () => {
+        if (isDesktop()) {
+            closeDrawer({ restoreFocus: false });
+        }
+    };
+    if (typeof mediaQuery.addEventListener === "function") {
+        mediaQuery.addEventListener("change", handleViewportChange);
+    } else if (typeof mediaQuery.addListener === "function") {
+        mediaQuery.addListener(handleViewportChange);
+    }
+
+    const lazySwitcher = document.querySelector("[data-company-switcher-lazy]");
+    if (lazySwitcher) {
+        const url = lazySwitcher.getAttribute("data-companies-url");
+        if (url) {
+            apiRequest(url)
+                .then((companies) => {
+                    if (Array.isArray(companies)) {
+                        renderLazyCompanySwitcher(lazySwitcher, companies);
+                    }
+                })
+                .catch(() => {
+                    // Keep the fallback link to the dashboard when loading fails.
+                });
+        }
+    }
+}
+
+export function initCopyButtons() {
+    for (const button of document.querySelectorAll("[data-copy-button]")) {
+        button.addEventListener("click", async () => {
+            const sourceId = button.getAttribute("data-copy-target");
+            const source = sourceId
+                ? document.getElementById(sourceId)
+                : button.closest(".copy-row")?.querySelector("[data-copy-source], .copy-field");
+            if (!source) {
+                return;
+            }
+            const value = source instanceof HTMLInputElement ? source.value : source.textContent || "";
+            try {
+                await navigator.clipboard.writeText(value);
+                showToast("Ссылка скопирована в буфер обмена.", { type: "success" });
+            } catch {
+                if (source instanceof HTMLInputElement) {
+                    source.focus();
+                    source.select();
+                }
+                showToast("Не удалось скопировать автоматически — скопируйте ссылку вручную.", {
+                    type: "info",
+                });
+            }
+        });
+    }
+}
+
+export function localTodayIso() {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, "0");
+    const day = String(now.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+}
+
+export function formatShortDate(isoDate) {
+    if (!isoDate || typeof isoDate !== "string") {
+        return "";
+    }
+    const datePart = isoDate.slice(0, 10);
+    const [year, month, day] = datePart.split("-");
+    if (!year || !month || !day) {
+        return isoDate;
+    }
+    return `${day}.${month}.${year}`;
+}
+
+export function formatDateTime(isoDateTime) {
+    if (!isoDateTime) {
+        return "";
+    }
+    const date = new Date(isoDateTime);
+    if (Number.isNaN(date.getTime())) {
+        return isoDateTime;
+    }
+    const day = String(date.getDate()).padStart(2, "0");
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const year = date.getFullYear();
+    const hours = String(date.getHours()).padStart(2, "0");
+    const minutes = String(date.getMinutes()).padStart(2, "0");
+    return `${day}.${month}.${year} ${hours}:${minutes}`;
+}
+
+export function isHtmlElement(value) {
+    return value instanceof HTMLElement;
+}

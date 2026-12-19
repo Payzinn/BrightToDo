@@ -3,7 +3,7 @@
 {% block title %}Приглашение — BrightToDo{% endblock %}
 
 {% block content %}
-<main class="card card-form">
+<section class="auth-card card">
     <p class="eyebrow">Приглашение в компанию</p>
     <h1>{{ details.company_name }}</h1>
     {% if details.company_description %}
@@ -26,7 +26,7 @@
             <form class="form" method="post" action="/invitations/accept">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="token" value="{{ invitation_token }}">
-                <button class="button" type="submit">Принять приглашение</button>
+                <button class="button button-block" type="submit">Принять приглашение</button>
             </form>
             <p class="form-footer"><a href="/dashboard">Перейти в личный кабинет</a></p>
         {% endif %}
@@ -38,5 +38,5 @@
         </div>
         <p class="hint">После входа вы вернётесь к подтверждению приглашения.</p>
     {% endif %}
-</main>
+</section>
 {% endblock %}

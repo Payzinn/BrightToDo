@@ -3,25 +3,74 @@
 {% block title %}Личный кабинет — BrightToDo{% endblock %}
 
 {% block content %}
-<main class="card">
-    <p class="eyebrow">Личный кабинет</p>
-    <h1>BrightToDo</h1>
+<div class="page-header">
+    <div>
+        <p class="eyebrow">Личный кабинет</p>
+        <h1>Здравствуйте, {{ current_user.display_name or "пользователь" }}!</h1>
+        <p class="lead">Здесь собраны ваши компании и профиль. Выберите компанию, чтобы перейти к проектам и задачам.</p>
+    </div>
+    <div class="page-header-actions">
+        <a class="button" href="/companies/new">+ Создать компанию</a>
+    </div>
+</div>
 
-    {% if success_message %}
-        <div class="alert alert-success" role="status">{{ success_message }}</div>
-    {% endif %}
+{% if success_message %}
+    <div class="alert alert-success" role="status">{{ success_message }}</div>
+{% endif %}
 
-    {% if errors %}
-        <div class="alert alert-error" role="alert">
-            <ul>
-                {% for error in errors %}
-                    <li>{{ error }}</li>
+{% if errors %}
+    <div class="alert alert-error" role="alert">
+        <ul>
+            {% for error in errors %}
+                <li>{{ error }}</li>
+            {% endfor %}
+        </ul>
+    </div>
+{% endif %}
+
+<div class="dashboard-grid">
+    <section class="card panel dashboard-companies">
+        <div class="section-header">
+            <div>
+                <h2>Компании</h2>
+                <p class="muted">Всего компаний: {{ companies|length }}</p>
+            </div>
+            <a class="button button-secondary button-small" href="/companies/new">Создать компанию</a>
+        </div>
+        {% if companies %}
+            <ul class="company-grid">
+                {% for company in companies %}
+                    <li class="company-card">
+                        <div class="company-card-head">
+                            <span class="company-avatar company-avatar-large" aria-hidden="true">{{ company.name[:1]|upper }}</span>
+                            <div class="company-card-title">
+                                <h3>{{ company.name }}</h3>
+                                <p class="muted">
+                                    Роль: {{ company.role_name }}{% if company.is_owner %} · владелец{% endif %}
+                                </p>
+                            </div>
+                        </div>
+                        <a class="button button-secondary button-small" href="/companies/{{ company.id }}">
+                            Открыть
+                        </a>
+                    </li>
                 {% endfor %}
             </ul>
-        </div>
-    {% endif %}
+        {% else %}
+            <div class="empty-state">
+                <div class="empty-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false">
+                        <path d="M4 21V8l8-5 8 5v13M9 21v-6h6v6M8 11h.01M12 11h.01M16 11h.01M8 14h.01M16 14h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                </div>
+                <h3>Компаний пока нет</h3>
+                <p class="muted">Вы пока не состоите ни в одной компании. Создайте первую компанию, чтобы пригласить участников и завести проекты.</p>
+                <a class="button" href="/companies/new">Создать компанию</a>
+            </div>
+        {% endif %}
+    </section>
 
-    <section class="section">
+    <section class="card panel dashboard-profile">
         <h2>Профиль</h2>
         <dl class="details">
             <dt>Отображаемое имя</dt>
@@ -47,36 +96,5 @@
             <button class="button" type="submit">Сохранить имя</button>
         </form>
     </section>
-
-    <section class="section">
-        <div class="section-header">
-            <h2>Компании</h2>
-            <a class="button button-secondary" href="/companies/new">Создать компанию</a>
-        </div>
-        {% if companies %}
-            <ul class="item-list">
-                {% for company in companies %}
-                    <li class="item-row">
-                        <div>
-                            <div class="item-title">{{ company.name }}</div>
-                            <div class="muted">
-                                Роль: {{ company.role_name }}{% if company.is_owner %} · владелец{% endif %}
-                            </div>
-                        </div>
-                        <a class="button button-secondary button-small" href="/companies/{{ company.id }}">
-                            Открыть
-                        </a>
-                    </li>
-                {% endfor %}
-            </ul>
-        {% else %}
-            <p class="muted">Вы пока не состоите ни в одной компании.</p>
-        {% endif %}
-    </section>
-
-    <form class="logout-form" method="post" action="/logout">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button class="button button-secondary" type="submit">Выйти</button>
-    </form>
-</main>
+</div>
 {% endblock %}

@@ -1,0 +1,206 @@
+<aside class="sidebar" id="app-sidebar" data-sidebar aria-label="Боковая навигация">
+    <div class="sidebar-top">
+        <a class="brand" href="/dashboard" aria-label="BrightToDo — в личный кабинет">
+            <span class="brand-mark" aria-hidden="true">B</span>
+            <span class="brand-text">BrightToDo</span>
+        </a>
+        <button
+            class="icon-button sidebar-collapse-button"
+            type="button"
+            data-sidebar-collapse
+            aria-label="Свернуть боковую панель"
+            aria-expanded="true"
+            title="Свернуть панель"
+        >
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                <path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+        </button>
+    </div>
+
+    <div class="sidebar-scroll">
+        <div class="company-switcher" data-company-switcher>
+            {% if nav_lazy_companies %}
+                <div class="company-switch-lazy" data-company-switcher-lazy data-companies-url="/api/v1/companies">
+                    <a class="company-switch-trigger" href="/dashboard">
+                        <span class="company-avatar" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                                <path d="M4 21V8l8-5 8 5v13M9 21v-6h6v6M8 11h.01M12 11h.01M16 11h.01M8 14h.01M16 14h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                        </span>
+                        <span class="company-switch-text">
+                            <span class="company-switch-caption">Компания</span>
+                            <span class="company-switch-name">Выбрать компанию</span>
+                        </span>
+                    </a>
+                </div>
+            {% else %}
+                <details class="company-switch">
+                    <summary class="company-switch-trigger" aria-label="Переключить компанию">
+                        <span class="company-avatar" aria-hidden="true">
+                            {% if nav_company %}
+                                {{ nav_company.name[:1]|upper }}
+                            {% else %}
+                                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                                    <path d="M4 21V8l8-5 8 5v13M9 21v-6h6v6M8 11h.01M12 11h.01M16 11h.01M8 14h.01M16 14h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                </svg>
+                            {% endif %}
+                        </span>
+                        <span class="company-switch-text">
+                            <span class="company-switch-caption">Компания</span>
+                            <span class="company-switch-name">{{ nav_company.name if nav_company else "Все компании" }}</span>
+                        </span>
+                        <svg class="company-switch-chevron" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+                            <path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </summary>
+                    <div class="company-switch-menu">
+                        {% if nav_companies %}
+                            <p class="company-switch-menu-title">Мои компании</p>
+                            <ul class="company-switch-list">
+                                {% for company in nav_companies %}
+                                    <li>
+                                        <a
+                                            class="company-option{% if nav_company and company.id == nav_company.id %} is-active{% endif %}"
+                                            href="/companies/{{ company.id }}"
+                                        >
+                                            <span class="company-option-name">{{ company.name }}</span>
+                                            <span class="company-option-meta">{{ company.role_name }}{% if company.is_owner %} · владелец{% endif %}</span>
+                                        </a>
+                                    </li>
+                                {% endfor %}
+                            </ul>
+                        {% else %}
+                            <p class="company-switch-empty">Вы пока не состоите в компаниях.</p>
+                        {% endif %}
+                        <a class="company-switch-all" href="/dashboard">Все компании</a>
+                    </div>
+                </details>
+            {% endif %}
+        </div>
+
+        <nav class="sidebar-nav" aria-label="Основная навигация">
+            <a
+                class="nav-link{% if nav_active == 'dashboard' %} is-active{% endif %}"
+                href="/dashboard"
+                {% if nav_active == 'dashboard' %}aria-current="page"{% endif %}
+                title="Личный кабинет"
+            >
+                <svg class="nav-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                    <path d="M3 10.5L12 3l9 7.5M5 9.5V21h5v-6h4v6h5V9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span class="nav-label">Личный кабинет</span>
+            </a>
+
+            {% if nav_company %}
+                <p class="nav-section-title">Компания</p>
+                <a
+                    class="nav-link{% if nav_active == 'company' %} is-active{% endif %}"
+                    href="/companies/{{ nav_company.id }}"
+                    title="Обзор компании"
+                >
+                    <svg class="nav-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                        <path d="M4 21V8l8-5 8 5v13M9 21v-6h6v6M8 11h.01M12 11h.01M16 11h.01M8 14h.01M16 14h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span class="nav-label">Обзор компании</span>
+                </a>
+                {% if nav_permissions.projects_view %}
+                    <a
+                        class="nav-link{% if nav_active == 'projects' %} is-active{% endif %}"
+                        href="/companies/{{ nav_company.id }}#projects"
+                        title="Проекты"
+                    >
+                        <svg class="nav-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                            <path d="M3 7a2 2 0 012-2h5l2 2h7a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                        <span class="nav-label">Проекты</span>
+                    </a>
+                {% endif %}
+                {% if nav_permissions.members %}
+                    <a
+                        class="nav-link"
+                        href="/companies/{{ nav_company.id }}#members"
+                        title="Участники"
+                    >
+                        <svg class="nav-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                            <path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zM22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                        <span class="nav-label">Участники</span>
+                    </a>
+                {% endif %}
+                {% if nav_permissions.roles %}
+                    <a
+                        class="nav-link"
+                        href="/companies/{{ nav_company.id }}#roles"
+                        title="Роли и права"
+                    >
+                        <svg class="nav-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 12l2 2 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                        <span class="nav-label">Роли и права</span>
+                    </a>
+                {% endif %}
+                {% if nav_permissions.invitations %}
+                    <a
+                        class="nav-link"
+                        href="/companies/{{ nav_company.id }}#invitations"
+                        title="Приглашения"
+                    >
+                        <svg class="nav-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                            <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                        <span class="nav-label">Приглашения</span>
+                    </a>
+                {% endif %}
+                {% if nav_permissions.company_settings %}
+                    <a
+                        class="nav-link"
+                        href="/companies/{{ nav_company.id }}#company-settings"
+                        title="Настройки компании"
+                    >
+                        <svg class="nav-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                            <path d="M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 008 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H2a2 2 0 110-4h.09A1.65 1.65 0 004.6 8a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V2a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H22a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                        <span class="nav-label">Настройки компании</span>
+                    </a>
+                {% endif %}
+
+                {% if nav_permissions.projects_view and nav_projects %}
+                    <p class="nav-section-title">Проекты</p>
+                    <ul class="nav-project-list">
+                        {% for nav_project in nav_projects %}
+                            <li>
+                                <a
+                                    class="nav-link nav-project-link{% if nav_project.id == nav_current_project_id %} is-active{% endif %}"
+                                    href="/projects/{{ nav_project.id }}"
+                                    title="{{ nav_project.name }}"
+                                    {% if nav_project.id == nav_current_project_id %}aria-current="page"{% endif %}
+                                >
+                                    <span class="nav-dot" aria-hidden="true"></span>
+                                    <span class="nav-label nav-project-name">{{ nav_project.name }}</span>
+                                    {% if nav_project.archived_at %}<span class="nav-tag">архив</span>{% endif %}
+                                </a>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                {% endif %}
+            {% endif %}
+        </nav>
+    </div>
+
+    <div class="sidebar-footer">
+        <div class="sidebar-user" title="{{ current_user.display_name or 'Профиль' }}">
+            <span class="avatar" aria-hidden="true">{{ (current_user.display_name or current_user.email or "П")[:1]|upper }}</span>
+            <span class="sidebar-user-name">{{ current_user.display_name or "Профиль" }}</span>
+        </div>
+        <form class="logout-form" method="post" action="/logout">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="button button-secondary button-small sidebar-logout" type="submit" title="Выйти">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+                    <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span class="nav-label">Выйти</span>
+            </button>
+        </form>
+    </div>
+</aside>

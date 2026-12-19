@@ -3,29 +3,239 @@
 {% block title %}{{ project.name }} — BrightToDo{% endblock %}
 
 {% block content %}
-<main class="card card-wide">
-    <div class="topbar">
-        <a href="/companies/{{ project.company_id }}">← {{ access.company_access.company.name }}</a>
-    </div>
-    <p class="eyebrow">Проект</p>
-    <h1>{{ project.name }}</h1>
-    {% if project.description %}<p class="lead">{{ project.description }}</p>{% endif %}
-    <p class="muted">
-        Доступ:
-        {% if project.visibility == "private" %}закрытый проект{% else %}открытый проект{% endif %}
-        {% if project.archived_at %} · <span class="badge">в архиве</span>{% endif %}
-        · Версия доски: {{ board.version }}
-    </p>
-
-    {% if project.archived_at %}
-        <div class="alert alert-info" role="status">
-            Проект в архиве: задачи и структура доски доступны только для чтения.
+<div class="page-header project-header">
+    <div>
+        <p class="eyebrow">Проект · {{ "закрытый" if project.visibility == "private" else "открытый" }}</p>
+        <h1>{{ project.name }}</h1>
+        {% if project.description %}
+            <p class="lead">{{ project.description }}</p>
+        {% endif %}
+        <div class="meta-row">
+            <span class="badge">
+                {% if project.visibility == "private" %}закрытый проект{% else %}открытый проект{% endif %}
+            </span>
+            {% if project.archived_at %}<span class="badge badge-warn">в архиве</span>{% endif %}
+            <span class="badge" data-board-version-label>Версия доски: {{ board.version if board else "—" }}</span>
         </div>
-    {% endif %}
+    </div>
+    <div class="page-header-actions">
+        <a class="button button-secondary" href="/companies/{{ project.company_id }}">← {{ access.company_access.company.name }}</a>
+    </div>
+</div>
 
+{% if project.archived_at %}
+    <div class="alert alert-info" role="status">
+        Проект в архиве: задачи и структура доски доступны только для чтения.
+    </div>
+{% endif %}
+
+{% if board %}
+    <section class="board-section" id="board" aria-label="Доска задач">
+        <div class="card panel board-panel">
+            <div class="board-header">
+                <div>
+                    <h2>Доска задач</h2>
+                    <p class="muted board-subtitle">
+                        Перетаскивайте карточки между колонками или используйте кнопку «Переместить».
+                    </p>
+                </div>
+                <div class="board-actions">
+                    {% if page_data.permissions.createTask %}
+                        <button class="button" type="button" data-open-create-task>+ Новая задача</button>
+                    {% endif %}
+                    {% if page_data.permissions.manageColumns %}
+                        <button class="button button-secondary" type="button" data-open-column-create>+ Колонка</button>
+                    {% endif %}
+                    {% if page_data.permissions.viewTasks %}
+                        <button class="button button-secondary" type="button" data-open-archive>Архив</button>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="board-toolbar" role="search" aria-label="Поиск и фильтры задач">
+                <div class="filter-field filter-search">
+                    <label class="sr-only" for="board-search">Поиск по названию задачи</label>
+                    <svg class="filter-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+                        <path d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <input id="board-search" type="search" placeholder="Поиск задач..." autocomplete="off" data-filter-search>
+                </div>
+                <div class="filter-field">
+                    <label class="sr-only" for="filter-assignee">Исполнитель</label>
+                    <select id="filter-assignee" data-filter-assignee>
+                        <option value="">Все исполнители</option>
+                        <option value="__none__">Без исполнителя</option>
+                        {% for member in company_members %}
+                            <option value="{{ member.id }}">{{ member.display_label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="filter-field">
+                    <label class="sr-only" for="filter-priority">Приоритет</label>
+                    <select id="filter-priority" data-filter-priority>
+                        <option value="">Все приоритеты</option>
+                        {% for key, label in priority_labels.items() %}
+                            <option value="{{ key }}">{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="filter-field">
+                    <label class="sr-only" for="filter-due">Срок</label>
+                    <select id="filter-due" data-filter-due>
+                        <option value="">Любой срок</option>
+                        <option value="overdue">Просроченные</option>
+                        <option value="due">Со сроком</option>
+                        <option value="none">Без срока</option>
+                    </select>
+                </div>
+                <button class="button button-ghost button-small" type="button" data-filter-reset hidden>Сбросить фильтры</button>
+            </div>
+            <p class="filter-status" data-filter-status role="status" hidden></p>
+
+            <div class="board-scroll" data-board-scroll tabindex="0" aria-label="Колонки доски">
+                <div class="board" data-board>
+                    {% for column in board.columns %}
+                        <section
+                            class="board-column{% if column.is_completed %} is-completed-column{% endif %}"
+                            data-column-id="{{ column.id }}"
+                            data-position="{{ column.position }}"
+                            data-is-completed="{{ 'true' if column.is_completed else 'false' }}"
+                            aria-label="Колонка {{ column.name }}"
+                        >
+                            <header class="board-column-header">
+                                {% if page_data.permissions.manageColumns %}
+                                    <button
+                                        type="button"
+                                        class="icon-button column-drag-handle"
+                                        data-column-drag-handle
+                                        aria-label="Перетащить колонку {{ column.name }}"
+                                        title="Перетащить колонку"
+                                    >
+                                        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" focusable="false">
+                                            <circle cx="7" cy="5" r="1.5" fill="currentColor"/><circle cx="13" cy="5" r="1.5" fill="currentColor"/>
+                                            <circle cx="7" cy="10" r="1.5" fill="currentColor"/><circle cx="13" cy="10" r="1.5" fill="currentColor"/>
+                                            <circle cx="7" cy="15" r="1.5" fill="currentColor"/><circle cx="13" cy="15" r="1.5" fill="currentColor"/>
+                                        </svg>
+                                    </button>
+                                {% endif %}
+                                <div class="board-column-title">
+                                    <h3 data-column-name>{{ column.name }}</h3>
+                                    <span class="column-count" data-column-count title="Количество задач">{{ column.tasks|length }}</span>
+                                    {% if column.is_completed %}<span class="badge badge-success" data-column-completed-badge>завершение</span>{% endif %}
+                                </div>
+                                {% if page_data.permissions.manageColumns %}
+                                    <div class="column-actions">
+                                        <button
+                                            type="button"
+                                            class="icon-button column-move-button"
+                                            data-column-move="-1"
+                                            aria-label="Переместить колонку {{ column.name }} влево"
+                                            title="Переместить влево"
+                                            {% if loop.first %}disabled{% endif %}
+                                        >‹</button>
+                                        <button
+                                            type="button"
+                                            class="icon-button column-move-button"
+                                            data-column-move="1"
+                                            aria-label="Переместить колонку {{ column.name }} вправо"
+                                            title="Переместить вправо"
+                                            {% if loop.last %}disabled{% endif %}
+                                        >›</button>
+                                        <details class="menu">
+                                            <summary class="icon-button" aria-label="Меню колонки {{ column.name }}" title="Меню колонки">⋯</summary>
+                                            <div class="menu-popover" role="menu">
+                                                <button type="button" class="menu-item" role="menuitem" data-column-rename>Переименовать</button>
+                                                <button type="button" class="menu-item" role="menuitem" data-column-toggle-completed>
+                                                    {{ "Снять завершение" if column.is_completed else "Сделать завершающей" }}
+                                                </button>
+                                                <button type="button" class="menu-item" role="menuitem" data-column-move="-1" {% if loop.first %}disabled{% endif %}>Переместить влево</button>
+                                                <button type="button" class="menu-item" role="menuitem" data-column-move="1" {% if loop.last %}disabled{% endif %}>Переместить вправо</button>
+                                                <button type="button" class="menu-item menu-item-danger" role="menuitem" data-column-delete>Удалить колонку</button>
+                                            </div>
+                                        </details>
+                                    </div>
+                                {% endif %}
+                            </header>
+                            <div class="board-tasks" data-column-tasks>
+                                {% for task in column.tasks %}
+                                    {% include "_task_card.html" %}
+                                {% else %}
+                                    <p class="column-empty" data-column-empty>Задач нет</p>
+                                {% endfor %}
+                            </div>
+                            {% if page_data.permissions.createTask %}
+                                <button type="button" class="column-add-task" data-open-create-task data-column-id="{{ column.id }}">+ Добавить задачу</button>
+                            {% endif %}
+                        </section>
+                    {% endfor %}
+                </div>
+            </div>
+            <p class="board-hint">
+                Подсказка: удерживайте карточку и перетащите её в нужную колонку. На сенсорных устройствах используйте значок перемещения или кнопку «Переместить».
+            </p>
+        </div>
+    </section>
+{% else %}
+    <section class="card panel" id="board">
+        <h2>Доска задач</h2>
+        <p class="muted">Недостаточно прав для просмотра задач проекта.</p>
+    </section>
+{% endif %}
+
+{% if board and can_create_task and not project.archived_at %}
+    <section class="card panel nojs-only" id="create-task">
+        <h2>Новая задача</h2>
+        <form class="form" method="post" action="/projects/{{ project.id }}/tasks">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <div class="field">
+                <label for="task_title">Название</label>
+                <input id="task_title" name="title" type="text" maxlength="150" required>
+            </div>
+            <div class="field">
+                <label for="task_description">Описание (необязательно)</label>
+                <textarea id="task_description" name="description" maxlength="10000" rows="3"></textarea>
+            </div>
+            <div class="field">
+                <label for="task_column">Колонка</label>
+                <select id="task_column" name="column_id" required>
+                    {% for column in board.columns %}
+                        <option value="{{ column.id }}">{{ column.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="field">
+                <label for="task_priority">Приоритет</label>
+                <select id="task_priority" name="priority">
+                    <option value="low">Низкий</option>
+                    <option value="normal" selected>Обычный</option>
+                    <option value="high">Высокий</option>
+                    <option value="urgent">Срочный</option>
+                </select>
+            </div>
+            <div class="field">
+                <label for="task_due_date">Срок (необязательно)</label>
+                <input id="task_due_date" name="due_date" type="date">
+            </div>
+            {% if can_assign_task %}
+                <div class="field">
+                    <label for="task_assignee">Исполнитель (необязательно)</label>
+                    <select id="task_assignee" name="assignee_member_id">
+                        <option value="">Не назначен</option>
+                        {% for member in company_members %}
+                            <option value="{{ member.id }}">{{ member.display_label }} — {{ member.role_name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            {% endif %}
+            <button class="button" type="submit">Создать задачу</button>
+        </form>
+    </section>
+{% endif %}
+
+<div class="project-secondary">
     {% if can_edit_project and not project.archived_at %}
-        <section class="section">
-            <h2>Настройки проекта</h2>
+        <details class="card panel collapsible" id="project-settings">
+            <summary><h2>Настройки проекта</h2></summary>
             <form class="form" method="post" action="/projects/{{ project.id }}/edit">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <div class="field">
@@ -48,9 +258,9 @@
                     <button class="button button-secondary" type="submit" formaction="/projects/{{ project.id }}/archive">В архив</button>
                 </div>
             </form>
-        </section>
+        </details>
     {% elif can_edit_project and project.archived_at %}
-        <section class="section">
+        <section class="card panel" id="project-settings">
             <h2>Восстановление проекта</h2>
             <form method="post" action="/projects/{{ project.id }}/restore">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -60,8 +270,8 @@
     {% endif %}
 
     {% if can_delete_project %}
-        <section class="section">
-            <h2>Удаление проекта</h2>
+        <details class="card panel collapsible panel-danger" id="project-delete">
+            <summary><h2>Удаление проекта</h2></summary>
             <form class="form" method="post" action="/projects/{{ project.id }}/delete">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <div class="field">
@@ -70,19 +280,22 @@
                 </div>
                 <button class="button button-danger" type="submit">Удалить проект</button>
             </form>
-        </section>
+        </details>
     {% endif %}
 
     {% if project.visibility == "private" %}
-        <section class="section" id="project-members">
+        <section class="card panel" id="project-members">
             <h2>Участники закрытого проекта</h2>
             {% if project_members %}
                 <ul class="item-list">
                     {% for member in project_members %}
                         <li class="item-row">
-                            <div>
-                                <div class="item-title">{{ member.display_label }}</div>
-                                <div class="muted">Роль в компании: {{ member.role_name }}</div>
+                            <div class="member-info">
+                                <span class="avatar" aria-hidden="true">{{ member.display_label[:1]|upper }}</span>
+                                <div>
+                                    <div class="item-title">{{ member.display_label }}</div>
+                                    <div class="muted">Роль в компании: {{ member.role_name }}</div>
+                                </div>
                             </div>
                             {% if can_manage_members and not project.archived_at %}
                                 <form class="inline-form" method="post" action="/projects/{{ project.id }}/members/{{ member.company_member_id }}/remove">
@@ -112,94 +325,261 @@
             {% endif %}
         </section>
     {% endif %}
+</div>
 
-    {% if board %}
-        <section class="section" id="board">
-            <div class="section-header">
-                <h2>Доска задач</h2>
-                <span class="muted">Версия: {{ board.version }}</span>
-            </div>
-            <div class="board">
-                {% for column in board.columns %}
-                    <div class="board-column">
-                        <div class="board-column-header">
-                            <strong>{{ column.name }}</strong>
-                            {% if column.is_completed %}<span class="badge badge-active">завершение</span>{% endif %}
-                            <span class="muted">{{ column.tasks|length }}</span>
-                        </div>
-                        <div class="board-tasks">
-                            {% for task in column.tasks %}
-                                <a class="task-card" href="/tasks/{{ task.id }}">
-                                    <strong>{{ task.title }}</strong>
-                                    <span class="muted">
-                                        {% if task.priority == "low" %}Низкий{% elif task.priority == "high" %}Высокий{% elif task.priority == "urgent" %}Срочный{% else %}Обычный{% endif %}
-                                        {% if task.due_date %} · до {{ task.due_date }}{% endif %}
-                                    </span>
-                                    {% if task.assignee_label %}<span class="muted">{{ task.assignee_label }}</span>{% endif %}
-                                </a>
-                            {% else %}
-                                <p class="muted">Задач нет</p>
-                            {% endfor %}
-                        </div>
-                    </div>
-                {% endfor %}
-            </div>
-        </section>
-    {% else %}
-        <section class="section" id="board">
-            <h2>Доска задач</h2>
-            <p class="muted">Недостаточно прав для просмотра задач проекта.</p>
-        </section>
-    {% endif %}
-
-    {% if board and can_create_task and not project.archived_at %}
-        <section class="section" id="create-task">
-            <h2>Новая задача</h2>
-            <form class="form" method="post" action="/projects/{{ project.id }}/tasks">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+{% if board %}
+    <dialog class="modal" id="task-create-dialog" aria-labelledby="task-create-title">
+        <form class="modal-card modal-card-wide" method="post" action="/projects/{{ project.id }}/tasks" data-task-create-form>
+            <header class="modal-header">
+                <div>
+                    <p class="eyebrow">Новая задача</p>
+                    <h2 id="task-create-title">Создание задачи</h2>
+                </div>
+                <button type="button" class="icon-button" data-dialog-close aria-label="Закрыть форму создания задачи">×</button>
+            </header>
+            <div class="modal-body">
+                <div class="alert alert-error" data-task-create-error role="alert" hidden></div>
                 <div class="field">
-                    <label for="task_title">Название</label>
-                    <input id="task_title" name="title" type="text" maxlength="150" required>
+                    <label for="modal-task-title">Название</label>
+                    <input id="modal-task-title" name="title" type="text" maxlength="150" required data-task-create-title>
                 </div>
                 <div class="field">
-                    <label for="task_description">Описание (необязательно)</label>
-                    <textarea id="task_description" name="description" maxlength="10000" rows="3"></textarea>
+                    <label for="modal-task-description">Описание (необязательно)</label>
+                    <textarea id="modal-task-description" name="description" maxlength="10000" rows="4" data-task-create-description></textarea>
                 </div>
-                <div class="field">
-                    <label for="task_column">Колонка</label>
-                    <select id="task_column" name="column_id" required>
-                        {% for column in board.columns %}
-                            <option value="{{ column.id }}">{{ column.name }}</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div class="field">
-                    <label for="task_priority">Приоритет</label>
-                    <select id="task_priority" name="priority">
-                        <option value="low">Низкий</option>
-                        <option value="normal" selected>Обычный</option>
-                        <option value="high">Высокий</option>
-                        <option value="urgent">Срочный</option>
-                    </select>
-                </div>
-                <div class="field">
-                    <label for="task_due_date">Срок (необязательно)</label>
-                    <input id="task_due_date" name="due_date" type="date">
-                </div>
-                {% if can_assign_task %}
+                <div class="field-row">
                     <div class="field">
-                        <label for="task_assignee">Исполнитель (необязательно)</label>
-                        <select id="task_assignee" name="assignee_member_id">
-                            <option value="">Не назначен</option>
-                            {% for member in company_members %}
-                                <option value="{{ member.id }}">{{ member.display_label }} — {{ member.role_name }}</option>
+                        <label for="modal-task-column">Колонка</label>
+                        <select id="modal-task-column" name="column_id" required data-task-create-column>
+                            {% for column in board.columns %}
+                                <option value="{{ column.id }}">{{ column.name }}</option>
                             {% endfor %}
                         </select>
                     </div>
-                {% endif %}
-                <button class="button" type="submit">Создать задачу</button>
+                    <div class="field">
+                        <label for="modal-task-priority">Приоритет</label>
+                        <select id="modal-task-priority" name="priority" data-task-create-priority>
+                            <option value="low">Низкий</option>
+                            <option value="normal" selected>Обычный</option>
+                            <option value="high">Высокий</option>
+                            <option value="urgent">Срочный</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="field-row">
+                    <div class="field">
+                        <label for="modal-task-due">Срок (необязательно)</label>
+                        <input id="modal-task-due" name="due_date" type="date" data-task-create-due>
+                    </div>
+                    {% if can_assign_task %}
+                        <div class="field">
+                            <label for="modal-task-assignee">Исполнитель (необязательно)</label>
+                            <select id="modal-task-assignee" name="assignee_member_id" data-task-create-assignee>
+                                <option value="">Не назначен</option>
+                                {% for member in company_members %}
+                                    <option value="{{ member.id }}">{{ member.display_label }} — {{ member.role_name }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                    {% endif %}
+                </div>
+            </div>
+            <footer class="modal-footer">
+                <button type="button" class="button button-secondary" data-dialog-close>Отмена</button>
+                <button type="submit" class="button" data-task-create-submit>Создать задачу</button>
+            </footer>
+        </form>
+    </dialog>
+
+    <dialog class="modal" id="task-detail-dialog" aria-labelledby="task-detail-title">
+        <div class="modal-card modal-card-wide">
+            <header class="modal-header">
+                <div class="modal-title-wrap">
+                    <p class="eyebrow" data-task-detail-eyebrow>Задача</p>
+                    <h2 id="task-detail-title" data-task-detail-title>Задача</h2>
+                </div>
+                <button type="button" class="icon-button" data-task-detail-close aria-label="Закрыть окно задачи">×</button>
+            </header>
+            <div class="modal-body">
+                <div class="alert alert-info" data-task-detail-loading>Загрузка задачи…</div>
+                <div class="alert alert-error" data-task-detail-error role="alert" hidden></div>
+                <div data-task-detail-content hidden>
+                    <p class="muted task-meta" data-task-detail-meta></p>
+                    <div class="task-description" data-task-detail-description></div>
+                    <dl class="details" data-task-detail-details></dl>
+                    <div class="alert alert-info" data-task-detail-archived hidden>
+                        Задача находится в архиве. Восстановите её, чтобы вернуть на доску.
+                    </div>
+                    <div class="alert alert-info" data-task-detail-project-archived {% if not project.archived_at %}hidden{% endif %}>
+                        Проект в архиве: изменение задачи недоступно до восстановления проекта.
+                    </div>
+
+                    <section class="modal-section" data-task-edit-section hidden>
+                        <h3>Редактирование</h3>
+                        <form class="form" data-task-edit-form>
+                            <div class="field">
+                                <label for="task-edit-title">Название</label>
+                                <input id="task-edit-title" name="title" type="text" maxlength="150" required data-task-edit-title>
+                            </div>
+                            <div class="field">
+                                <label for="task-edit-description">Описание</label>
+                                <textarea id="task-edit-description" name="description" maxlength="10000" rows="4" data-task-edit-description></textarea>
+                            </div>
+                            <div class="field-row">
+                                <div class="field">
+                                    <label for="task-edit-priority">Приоритет</label>
+                                    <select id="task-edit-priority" name="priority" data-task-edit-priority>
+                                        {% for key, label in priority_labels.items() %}
+                                            <option value="{{ key }}">{{ label }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                                <div class="field">
+                                    <label for="task-edit-due">Срок</label>
+                                    <input id="task-edit-due" name="due_date" type="date" data-task-edit-due>
+                                </div>
+                            </div>
+                            <div class="alert alert-error" data-task-edit-error role="alert" hidden></div>
+                            <div class="actions">
+                                <button class="button" type="submit" data-task-edit-submit>Сохранить задачу</button>
+                            </div>
+                        </form>
+                    </section>
+
+                    <section class="modal-section" data-task-assign-section hidden>
+                        <h3>Исполнитель</h3>
+                        <form class="form form-inline-card" data-task-assign-form>
+                            <div class="field">
+                                <label for="task-assign-select">Назначить исполнителя</label>
+                                <select id="task-assign-select" data-task-assign-select>
+                                    <option value="">Не назначен</option>
+                                    {% for member in company_members %}
+                                        <option value="{{ member.id }}">{{ member.display_label }} — {{ member.role_name }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <button class="button button-secondary" type="submit" data-task-assign-submit>Сохранить исполнителя</button>
+                        </form>
+                        <div class="alert alert-error" data-task-assign-error role="alert" hidden></div>
+                    </section>
+
+                    <section class="modal-section" data-task-move-section hidden>
+                        <h3>Перемещение</h3>
+                        <form class="form form-inline-card" data-task-move-form>
+                            <div class="field">
+                                <label for="task-move-column">Колонка</label>
+                                <select id="task-move-column" data-task-move-column>
+                                    {% for column in board.columns %}
+                                        <option value="{{ column.id }}">{{ column.name }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="field field-narrow">
+                                <label for="task-move-position">Позиция (с 0)</label>
+                                <input id="task-move-position" type="number" min="0" value="0" required data-task-move-position>
+                            </div>
+                            <button class="button button-secondary" type="submit" data-task-move-submit>Переместить</button>
+                        </form>
+                        <div class="alert alert-error" data-task-move-error role="alert" hidden></div>
+                    </section>
+
+                    <div class="task-actions">
+                        <button type="button" class="button button-secondary button-small" data-task-archive hidden>В архив</button>
+                        <button type="button" class="button button-secondary button-small" data-task-restore hidden>Восстановить задачу</button>
+                        <button type="button" class="button button-danger button-small" data-task-delete hidden>Удалить задачу</button>
+                        <a class="button button-secondary button-small" href="#" data-task-page-link>Открыть страницу задачи</a>
+                    </div>
+
+                    <section class="modal-section" id="task-history">
+                        <h3>История изменений</h3>
+                        <p class="muted" data-task-history-status></p>
+                        <ul class="history-list" data-task-history-list></ul>
+                        <div class="pagination" data-task-history-pagination hidden>
+                            <button type="button" class="button button-secondary button-small" data-history-prev>← Назад</button>
+                            <span data-history-page-label></span>
+                            <button type="button" class="button button-secondary button-small" data-history-next>Вперёд →</button>
+                        </div>
+                    </section>
+                </div>
+            </div>
+        </div>
+    </dialog>
+
+    <dialog class="modal" id="archive-dialog" aria-labelledby="archive-title">
+        <div class="modal-card modal-card-wide">
+            <header class="modal-header">
+                <div>
+                    <p class="eyebrow">Архив</p>
+                    <h2 id="archive-title">Архив задач</h2>
+                </div>
+                <button type="button" class="icon-button" data-archive-close aria-label="Закрыть архив">×</button>
+            </header>
+            <div class="modal-body">
+                <p class="muted" data-archive-summary>Загрузка архива…</p>
+                <div class="alert alert-error" data-archive-error role="alert" hidden></div>
+                <ul class="archive-list" data-archive-list></ul>
+                <p class="muted archive-empty" data-archive-empty hidden>Архив пока пуст.</p>
+                <div class="pagination" data-archive-pagination hidden>
+                    <button type="button" class="button button-secondary button-small" data-archive-prev>← Назад</button>
+                    <span data-archive-page-label></span>
+                    <button type="button" class="button button-secondary button-small" data-archive-next>Вперёд →</button>
+                </div>
+            </div>
+        </div>
+    </dialog>
+
+    {% if page_data.permissions.manageColumns %}
+        <dialog class="modal" id="column-create-dialog" aria-labelledby="column-create-title">
+            <form class="modal-card" data-column-create-form>
+                <header class="modal-header">
+                    <div>
+                        <p class="eyebrow">Колонка</p>
+                        <h2 id="column-create-title">Новая колонка</h2>
+                    </div>
+                    <button type="button" class="icon-button" data-dialog-close aria-label="Закрыть форму колонки">×</button>
+                </header>
+                <div class="modal-body">
+                    <div class="alert alert-error" data-column-create-error role="alert" hidden></div>
+                    <div class="field">
+                        <label for="column-create-name">Название</label>
+                        <input id="column-create-name" name="name" type="text" maxlength="50" required data-column-create-name>
+                    </div>
+                    <label class="checkbox">
+                        <input type="checkbox" name="is_completed" data-column-create-completed>
+                        <span>Завершающая колонка — задачи в ней считаются выполненными</span>
+                    </label>
+                </div>
+                <footer class="modal-footer">
+                    <button type="button" class="button button-secondary" data-dialog-close>Отмена</button>
+                    <button type="submit" class="button" data-column-create-submit>Создать колонку</button>
+                </footer>
             </form>
-        </section>
+        </dialog>
+
+        <dialog class="modal" id="column-rename-dialog" aria-labelledby="column-rename-title">
+            <form class="modal-card" data-column-rename-form>
+                <header class="modal-header">
+                    <div>
+                        <p class="eyebrow">Колонка</p>
+                        <h2 id="column-rename-title">Переименовать колонку</h2>
+                    </div>
+                    <button type="button" class="icon-button" data-dialog-close aria-label="Закрыть переименование колонки">×</button>
+                </header>
+                <div class="modal-body">
+                    <div class="alert alert-error" data-column-rename-error role="alert" hidden></div>
+                    <div class="field">
+                        <label for="column-rename-name">Новое название</label>
+                        <input id="column-rename-name" name="name" type="text" maxlength="50" required data-column-rename-name>
+                    </div>
+                </div>
+                <footer class="modal-footer">
+                    <button type="button" class="button button-secondary" data-dialog-close>Отмена</button>
+                    <button type="submit" class="button" data-column-rename-submit>Переименовать</button>
+                </footer>
+            </form>
+        </dialog>
     {% endif %}
-</main>
+{% endif %}
+
+<script type="application/json" id="project-board-data">{{ page_data|tojson }}</script>
 {% endblock %}
