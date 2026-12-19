@@ -83,7 +83,8 @@ def render_markdown(result: dict[str, Any]) -> str:
         f"| gzip статики | `{checks['static_gzip_encoding']}`, "
         f"{checks['static_decoded_bytes']} → {checks['static_wire_bytes']} байт |",
         f"| Secure/HttpOnly/SameSite cookie | {checks['secure_cookie']} |",
-        "| WSS + чужой Origin | подключение ok, чужой Origin отклонён 403 |",
+        f"| WSS + чужой Origin | подключение ok, чужой Origin отклонён 403 |",
+        f"| Нет idle-in-transaction в idle/after | {checks['idle_transactions_clear']} |",
         f"| Итоговая согласованность обоих профилей | {checks['profiles_consistent']} |",
         "",
         "#### Профили нагрузки",
@@ -638,25 +639,24 @@ async def run_production_profile(
             "min_listener": min(pg_listener, default=0),
             "max_listener": max(pg_listener, default=0),
             "max_idle_in_transaction": max(pg_idle_tx, default=0),
+            "samples_with_idle_in_transaction": sum(1 for value in pg_idle_tx if value > 0),
         }
-        passed_integrity = bool(
-            final_board["version"] - baseline_version == actions_success
-            and board_task_count(initial_board) == expected_tasks
-            and board_task_count(final_board) == expected_tasks
-            and total_errors == 0
-            and warmup_errors == 0
-            and focus_results["successes"] >= 30
-            and total_conflicts == 0
-            and all_synced_final
-            and events_ok
-            and health_statuses
-            and all(status == 200 for status in health_statuses)
-            and all(status == 200 for status in ready_statuses)
-            and pg_summary["samples"] > 0
-            and pg_snapshot_errors == 0
-            and pg_summary["min_listener"] >= 1
-            and pg_summary["max_idle_in_transaction"] == 0
-        )
+        integrity = {
+            "version_delta_ok": int(final_board["version"]) - baseline_version == actions_success,
+            "counts_before_ok": board_task_count(initial_board) == expected_tasks,
+            "counts_after_ok": board_task_count(final_board) == expected_tasks,
+            "errors_zero": total_errors == 0,
+            "warmup_errors_zero": warmup_errors == 0,
+            "focus_enough": focus_results["successes"] >= 30,
+            "conflicts_zero": total_conflicts == 0,
+            "all_synced_final": all_synced_final,
+            "events_ok": events_ok,
+            "health_ok": bool(health_statuses) and all(status == 200 for status in health_statuses),
+            "ready_ok": bool(ready_statuses) and all(status == 200 for status in ready_statuses),
+            "pg_samples_ok": pg_summary["samples"] > 0 and pg_snapshot_errors == 0,
+            "pg_listener_ok": pg_summary["min_listener"] >= 1,
+        }
+        passed_integrity = all(integrity.values())
         result = {
             "profile": profile_key,
             "board_size": expected_tasks,
@@ -702,6 +702,7 @@ async def run_production_profile(
             "ready_failures": ready_failures,
             "pg_snapshot_errors": pg_snapshot_errors,
             "pg_connections": pg_summary,
+            "integrity": integrity,
             "board_payload": {
                 "decoded_bytes": decoded_bytes,
                 "wire_bytes": wire_bytes,
@@ -789,7 +790,13 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                 f"get_p95={result['all_observer_get_latency']['p95_ms']}ms "
                 f"event_to_get_p95={result['event_to_get_complete_ms']['p95_ms']}ms "
                 f"errors={result['internal_errors_total']} "
-                f"passed={result['passed_integrity']}",
+                f"events={result['observer_events_min']}/{result['observer_events_max']} "
+                f"pg={result['pg_connections']['samples']} "
+                f"listener={result['pg_connections']['min_listener']} "
+                f"idle_tx_samples="
+                f"{result['pg_connections']['samples_with_idle_in_transaction']} "
+                f"passed={result['passed_integrity']} "
+                f"failed={[name for name, ok in result['integrity'].items() if not ok]}",
                 flush=True,
             )
             await wait_phase_samples(sampler, key, 3)
@@ -808,10 +815,15 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         for result in profile_results.values()
     )
     checks["profiles_consistent"] = profiles_consistent
-    if not profiles_consistent or errors != 0:
-        flags = {key: value["passed_integrity"] for key, value in profile_results.items()}
+    checks["idle_transactions_clear"] = idle_pg["idle_in_tx"] == 0 and after_pg["idle_in_tx"] == 0
+    if not profiles_consistent or errors != 0 or not checks["idle_transactions_clear"]:
+        failed = {
+            key: [name for name, ok in value["integrity"].items() if not ok]
+            for key, value in profile_results.items()
+        }
         raise RuntimeError(
-            f"Профили не прошли проверки целостности: errors={errors}, profiles={flags}"
+            f"Профили не прошли проверки целостности: errors={errors}, failed={failed}, "
+            f"idle_pg={idle_pg}, after_pg={after_pg}"
         )
     result: dict[str, Any] = {
         "generated_at": datetime.now(UTC).isoformat(),
