@@ -84,10 +84,27 @@ export function initTaskUI(app) {
     };
 
     const redirectToLogin = () => {
+        if (app && typeof app.handleAccessLost === "function") {
+            app.handleAccessLost({ auth: true });
+            return;
+        }
         showToast("Сессия истекла. Войдите снова.", { type: "error", duration: 5000 });
         window.setTimeout(() => {
             window.location.assign("/login");
         }, 700);
+    };
+
+    const withOwnMutation = async (operation) => {
+        if (typeof app.beginBoardMutation === "function") {
+            app.beginBoardMutation();
+        }
+        try {
+            return await operation();
+        } finally {
+            if (typeof app.endBoardMutation === "function") {
+                app.endBoardMutation();
+            }
+        }
     };
 
     const setInlineError = (element, message) => {
@@ -243,11 +260,13 @@ export function initTaskUI(app) {
                 payload.assignee_member_id = createAssignee.value || null;
             }
             try {
-                const response = await apiRequest(`/api/v1/projects/${app.projectId}/tasks`, {
-                    method: "POST",
-                    csrf: true,
-                    body: payload,
-                });
+                const response = await withOwnMutation(() =>
+                    apiRequest(`/api/v1/projects/${app.projectId}/tasks`, {
+                        method: "POST",
+                        csrf: true,
+                        body: payload,
+                    }),
+                );
                 const column = app.findColumn(response.column_id);
                 if (column) {
                     column.tasks.push({
@@ -265,11 +284,11 @@ export function initTaskUI(app) {
                     });
                     column.tasks.sort((a, b) => a.position - b.position);
                 }
-                app.state.boardVersion = response.board_version;
                 createBusy = false;
                 createDirty = false;
                 closeCreateNow();
                 app.renderBoard();
+                app.markOwnBoardVersion(response.board_version);
                 showToast("Задача создана.", { type: "success" });
             } catch (error) {
                 createBusy = false;
@@ -356,6 +375,30 @@ export function initTaskUI(app) {
     const propertyCompleted = detailDialog
         ? detailDialog.querySelector("[data-task-property-completed]")
         : null;
+    const propertyCompletedRow = detailDialog
+        ? detailDialog.querySelector("[data-task-property-completed-row]")
+        : null;
+    const realtimeAlert = detailDialog
+        ? detailDialog.querySelector("[data-task-detail-realtime-alert]")
+        : null;
+    const editConflictBox = detailDialog
+        ? detailDialog.querySelector("[data-task-edit-conflict]")
+        : null;
+    const conflictMessage = detailDialog
+        ? detailDialog.querySelector("[data-task-conflict-message]")
+        : null;
+    const conflictViewButton = detailDialog
+        ? detailDialog.querySelector("[data-task-conflict-view]")
+        : null;
+    const conflictApplyButton = detailDialog
+        ? detailDialog.querySelector("[data-task-conflict-apply]")
+        : null;
+    const conflictResetButton = detailDialog
+        ? detailDialog.querySelector("[data-task-conflict-reset]")
+        : null;
+    const conflictServerData = detailDialog
+        ? detailDialog.querySelector("[data-task-conflict-server]")
+        : null;
     const moveToggle = detailDialog
         ? detailDialog.querySelector("[data-task-move-toggle]")
         : null;
@@ -422,10 +465,15 @@ export function initTaskUI(app) {
         ? detailDialog.querySelector("[data-history-page-label]")
         : null;
     let detailBusy = false;
+    let detailSyncRequest = null;
 
     const canEditNow = (task) => {
         return Boolean(
-            task && app.state.permissions.editTask && !app.state.projectArchived && !task.archived_at,
+            task &&
+                app.state.permissions.editTask &&
+                !app.state.projectArchived &&
+                !task.archived_at &&
+                !(detailState && detailState.unavailable === "deleted"),
         );
     };
 
@@ -434,12 +482,18 @@ export function initTaskUI(app) {
             task &&
                 app.state.permissions.assignTask &&
                 !app.state.projectArchived &&
-                !task.archived_at,
+                !task.archived_at &&
+                !(detailState && detailState.unavailable === "deleted"),
         );
     };
 
     const canMoveTask = (task) => {
-        if (!task || app.state.projectArchived || task.archived_at) {
+        if (
+            !task ||
+            app.state.projectArchived ||
+            task.archived_at ||
+            (detailState && detailState.unavailable === "deleted")
+        ) {
             return false;
         }
         const permissions = app.state.permissions;
@@ -509,15 +563,18 @@ export function initTaskUI(app) {
         if (propertyColumn) {
             propertyColumn.textContent = column ? column.name : "—";
         }
+        const isUnavailable = detailState.unavailable === "deleted";
+        const conflictActive = Boolean(detailState.conflict);
         if (propertyStatus) {
-            let status = "В работе";
+            let status = "Не завершена";
             let statusClass = "status-chip";
-            if (isArchived) {
-                status = "В архиве";
-                statusClass = "status-chip status-archived";
-            } else if (task.completed_at) {
+            if (task.completed_at) {
                 status = "Завершена";
                 statusClass = "status-chip status-done";
+            }
+            if (isUnavailable) {
+                status = "Недоступна";
+                statusClass = "status-chip status-archived";
             }
             propertyStatus.replaceChildren(createElement("span", statusClass, status));
         }
@@ -545,7 +602,7 @@ export function initTaskUI(app) {
                 const overdue =
                     !task.completed_at &&
                     !isArchived &&
-                    task.due_date < localTodayIso();
+                    task.due_date < (app.state.today || localTodayIso());
                 const text = overdue
                     ? `Просрочено · ${formatShortDate(task.due_date)}`
                     : formatShortDate(task.due_date);
@@ -571,13 +628,51 @@ export function initTaskUI(app) {
         if (propertyCompleted) {
             propertyCompleted.textContent = task.completed_at
                 ? formatDateTime(task.completed_at)
-                : "Нет";
+                : "";
+        }
+        if (propertyCompletedRow) {
+            propertyCompletedRow.hidden = !task.completed_at;
         }
         if (detailArchived) {
             detailArchived.hidden = !isArchived;
         }
         if (detailProjectArchived) {
             detailProjectArchived.hidden = !app.state.projectArchived;
+        }
+        if (realtimeAlert) {
+            let message = "";
+            if (isUnavailable) {
+                message =
+                    "Задача была удалена другим пользователем. Несохранённые данные остаются в форме, но сохранить их в удалённую задачу нельзя.";
+            } else if (detailState.realtimeMessage) {
+                message = detailState.realtimeMessage;
+            }
+            if (message) {
+                realtimeAlert.textContent = message;
+                realtimeAlert.hidden = false;
+            } else {
+                realtimeAlert.textContent = "";
+                realtimeAlert.hidden = true;
+            }
+        }
+        if (editConflictBox) {
+            editConflictBox.hidden = !conflictActive;
+        }
+        if (conflictMessage) {
+            conflictMessage.textContent =
+                "Задача изменена другим пользователем. Ваши несохранённые изменения сохранены в форме.";
+        }
+        if (conflictServerData && !conflictActive) {
+            conflictServerData.hidden = true;
+        }
+        if (editSubmit) {
+            editSubmit.disabled = Boolean(
+                detailBusy ||
+                    conflictActive ||
+                    isUnavailable ||
+                    !app.state.permissions.editTask ||
+                    !canEditNow(task),
+            );
         }
         if (moveToggle) {
             moveToggle.hidden = !movable;
@@ -594,14 +689,21 @@ export function initTaskUI(app) {
             assignForm.hidden = true;
         }
         if (archiveButton) {
-            archiveButton.hidden = !(editable && !isArchived);
+            archiveButton.hidden = !(editable && !isArchived && !isUnavailable);
         }
         if (restoreButton) {
-            restoreButton.hidden = !(app.state.permissions.editTask && !app.state.projectArchived && isArchived);
+            restoreButton.hidden = !(
+                app.state.permissions.editTask &&
+                !app.state.projectArchived &&
+                isArchived &&
+                !isUnavailable
+            );
         }
         if (deleteButton) {
             deleteButton.hidden = !(
-                app.state.permissions.deleteTask && !app.state.projectArchived
+                app.state.permissions.deleteTask &&
+                !app.state.projectArchived &&
+                !isUnavailable
             );
         }
         if (taskPageLink) {
@@ -826,7 +928,15 @@ export function initTaskUI(app) {
             setAssignFormUi();
         }
         detailState.editing = true;
+        detailState.dirty = false;
         detailDirty = false;
+        detailState.partialConflictSave = false;
+        detailState.editBase = {
+            title: detailState.task.title || "",
+            description: detailState.task.description || "",
+            priority: detailState.task.priority || "normal",
+            due_date: detailState.task.due_date || null,
+        };
         updateBeforeUnload();
         setInlineError(editError, "");
         syncEditFields();
@@ -840,6 +950,10 @@ export function initTaskUI(app) {
     const resetEditFieldsFromTask = () => {
         detailState.editing = false;
         detailDirty = false;
+        if (detailState) {
+            detailState.partialConflictSave = false;
+            detailState.editBase = null;
+        }
         updateBeforeUnload();
         syncEditFields();
         setEditModeUi();
@@ -1042,23 +1156,320 @@ export function initTaskUI(app) {
         }
     };
 
-    const syncDetailTaskFromBoard = () => {
+    const syncDetailTaskFromBoard = ({ force = false } = {}) => {
         if (!detailState || !detailState.task) {
-            return;
+            return false;
+        }
+        if (detailState.editing && detailDirty && !force) {
+            return false;
         }
         const previous = detailState.task;
-        const fresh = app.findTask(detailState.task.id);
-        if (fresh) {
-            if (fresh.description === undefined) {
-                fresh.description = previous.description || "";
+        const fresh = app.findTask(detailState.taskId);
+        if (!fresh) {
+            return false;
+        }
+        detailState.task = {
+            ...fresh,
+            description: fresh.description ?? previous.description ?? "",
+            created_at: fresh.created_at ?? previous.created_at ?? null,
+            updated_at: fresh.updated_at ?? previous.updated_at ?? null,
+            creator_id: fresh.creator_id ?? previous.creator_id ?? null,
+            archived_at: fresh.archived_at ?? previous.archived_at ?? null,
+        };
+        return true;
+    };
+
+    const applyServerTaskToDetail = (serverTask) => {
+        const previous = detailState?.task || {};
+        const normalized = {
+            ...previous,
+            ...serverTask,
+            description: serverTask.description ?? "",
+            assignee_label:
+                app.memberLabel(serverTask.assignee_member_id) ||
+                serverTask.assignee_label ||
+                null,
+            completed_at: serverTask.completed_at || null,
+            archived_at: serverTask.archived_at || null,
+        };
+        const boardTask = app.findTask(serverTask.id);
+        if (boardTask) {
+            Object.assign(boardTask, {
+                title: normalized.title,
+                description: normalized.description,
+                priority: normalized.priority,
+                due_date: normalized.due_date || null,
+                assignee_member_id: normalized.assignee_member_id || null,
+                assignee_label: normalized.assignee_label,
+                column_id: normalized.column_id,
+                position: normalized.position,
+                version: normalized.version,
+                created_at: normalized.created_at,
+                updated_at: normalized.updated_at,
+                creator_id: normalized.creator_id,
+                completed_at: normalized.completed_at,
+                archived_at: normalized.archived_at,
+            });
+            return boardTask;
+        }
+        return normalized;
+    };
+
+    const fillConflictServerData = (serverTask) => {
+        if (!conflictServerData) {
+            return;
+        }
+        conflictServerData.replaceChildren();
+        const rows = [
+            ["Название", serverTask.title],
+            ["Описание", serverTask.description || "Описание не задано."],
+            [
+                "Приоритет",
+                app.state.priorityLabels[serverTask.priority] || serverTask.priority || "Обычный",
+            ],
+            ["Срок", serverTask.due_date ? formatShortDate(serverTask.due_date) : "Не задан"],
+            ["Исполнитель", serverTask.assignee_label || "Не назначен"],
+        ];
+        for (const [label, value] of rows) {
+            const row = createElement("div");
+            row.append(createElement("strong", "", `${label}: `), document.createTextNode(value));
+            conflictServerData.append(row);
+        }
+    };
+
+    const showEditConflict = (serverTask) => {
+        if (!detailState) {
+            return;
+        }
+        detailState.task = applyServerTaskToDetail(serverTask);
+        detailState.conflict = { serverTask: detailState.task };
+        detailState.realtimeMessage = "";
+        setInlineError(editError, "");
+        if (conflictViewButton) {
+            conflictViewButton.textContent = "Посмотреть актуальную версию";
+        }
+        if (conflictServerData) {
+            conflictServerData.hidden = true;
+            fillConflictServerData(detailState.task);
+        }
+        renderTaskProperties();
+        if (editConflictBox) {
+            editConflictBox.hidden = false;
+        }
+    };
+
+    const clearEditConflict = ({ reloadFields = false } = {}) => {
+        if (!detailState) {
+            return;
+        }
+        detailState.conflict = null;
+        if (editConflictBox) {
+            editConflictBox.hidden = true;
+        }
+        if (conflictServerData) {
+            conflictServerData.hidden = true;
+        }
+        if (conflictViewButton) {
+            conflictViewButton.textContent = "Посмотреть актуальную версию";
+        }
+        if (reloadFields) {
+            syncEditFields();
+        }
+        renderTaskProperties();
+    };
+
+    const markTaskDeleted = () => {
+        if (!detailState) {
+            return;
+        }
+        detailState.conflict = null;
+        detailState.unavailable = "deleted";
+        detailState.realtimeMessage =
+            "Задача была удалена другим пользователем. Несохранённые данные остаются в форме, но сохранить их в удалённую задачу нельзя.";
+        renderTaskProperties();
+    };
+
+    const markTaskArchived = (serverTask) => {
+        if (!detailState) {
+            return;
+        }
+        detailState.task = applyServerTaskToDetail(serverTask);
+        detailState.conflict = null;
+        detailState.unavailable = null;
+        detailState.realtimeMessage =
+            "Задача перемещена в архив другим пользователем. Несохранённые изменения сохранены в форме, но обычное сохранение недоступно до восстановления задачи.";
+        renderTaskProperties();
+    };
+
+    const refreshOpenTaskFromServer = async ({ reason = "changed" } = {}) => {
+        if (!detailState || !detailState.taskId) {
+            return;
+        }
+        const taskId = detailState.taskId;
+        if (detailSyncRequest) {
+            detailSyncRequest.abort();
+        }
+        const controller = new AbortController();
+        detailSyncRequest = controller;
+        try {
+            const rawTask = await apiRequest(`/api/v1/tasks/${encodeURIComponent(taskId)}`, {
+                signal: controller.signal,
+            });
+            if (!detailState || detailState.taskId !== taskId || detailSyncRequest !== controller) {
+                return;
             }
-            if (!fresh.created_at && previous.created_at) {
-                fresh.created_at = previous.created_at;
+            const previous = detailState.task || {};
+            const changed =
+                reason === "removed" ||
+                Number(rawTask.version) !== Number(previous.version) ||
+                rawTask.title !== previous.title ||
+                (rawTask.description || "") !== (previous.description || "") ||
+                rawTask.priority !== previous.priority ||
+                (rawTask.due_date || null) !== (previous.due_date || null) ||
+                (rawTask.assignee_member_id || null) !== (previous.assignee_member_id || null) ||
+                (rawTask.completed_at || null) !== (previous.completed_at || null) ||
+                (rawTask.archived_at || null) !== (previous.archived_at || null);
+            if (rawTask.archived_at) {
+                markTaskArchived(rawTask);
+                return;
             }
-            if (!fresh.creator_id && previous.creator_id) {
-                fresh.creator_id = previous.creator_id;
+            if (!changed) {
+                return;
             }
-            detailState.task = fresh;
+            const serverTask = applyServerTaskToDetail(rawTask);
+            if (detailState.editing && detailDirty) {
+                showEditConflict(serverTask);
+                loadHistory(1);
+                return;
+            }
+            detailState.task = serverTask;
+            detailState.conflict = null;
+            detailState.unavailable = null;
+            detailState.realtimeMessage = "";
+            populateTaskDetail({ resetEditValues: !detailDirty, resetForms: false });
+            syncMoveForm({ force: false });
+            syncAssignForm({ force: false });
+            const page = detailState.history?.limit
+                ? Math.floor((detailState.history.offset || 0) / detailState.history.limit) + 1
+                : 1;
+            loadHistory(Math.max(1, page));
+        } catch (error) {
+            if (error && error.name === "AbortError") {
+                return;
+            }
+            if (!detailState || detailState.taskId !== taskId || detailSyncRequest !== controller) {
+                return;
+            }
+            if (error instanceof ApiError && error.status === 401) {
+                redirectToLogin();
+                return;
+            }
+            if (error instanceof ApiError && error.status === 404) {
+                markTaskDeleted();
+                return;
+            }
+            if (error instanceof ApiError && error.status === 403) {
+                if (detailState.editing && detailDirty) {
+                    detailState.realtimeMessage =
+                        "Доступ к задаче изменился. Несохранённые данные сохранены в форме, но сохранение сейчас недоступно.";
+                } else {
+                    detailState.realtimeMessage =
+                        "Доступ к задаче изменился. Обновите страницу или проверьте полномочия.";
+                }
+                renderTaskProperties();
+            }
+        } finally {
+            if (detailSyncRequest === controller) {
+                detailSyncRequest = null;
+            }
+        }
+    };
+
+    const handleBoardSync = ({ changedTaskIds, removedTaskIds, permissionsChanged }) => {
+        if (!detailState || !detailDialog || !detailDialog.open || !detailState.taskId) {
+            return;
+        }
+        const taskId = detailState.taskId;
+        const removed = Boolean(removedTaskIds && removedTaskIds.has(taskId));
+        const changed = Boolean(changedTaskIds && changedTaskIds.has(taskId));
+        if (permissionsChanged) {
+            const synced = syncDetailTaskFromBoard();
+            if (
+                detailState.editing &&
+                detailDirty &&
+                !app.state.permissions.editTask
+            ) {
+                detailState.realtimeMessage =
+                    "Недостаточно прав для изменения задачи. Несохранённые данные сохранены в форме, но сохранение недоступно.";
+            }
+            if (synced) {
+                renderTaskProperties();
+                setEditModeUi();
+            } else {
+                renderTaskProperties();
+            }
+        }
+        if (!changed && !removed) {
+            return;
+        }
+        if (
+            detailState.conflict &&
+            detailState.conflict.serverTask &&
+            detailState.task &&
+            Number(detailState.conflict.serverTask.version) >=
+                Number(app.findTask(taskId)?.version ?? Number.MAX_SAFE_INTEGER)
+        ) {
+            return;
+        }
+        void refreshOpenTaskFromServer({ reason: removed ? "removed" : "changed" });
+    };
+
+    const handleAccessLoss = ({ auth = false } = {}) => {
+        if (detailRequest) {
+            detailRequest.abort();
+            detailRequest = null;
+        }
+        if (detailSyncRequest) {
+            detailSyncRequest.abort();
+            detailSyncRequest = null;
+        }
+        if (historyRequest) {
+            historyRequest.abort();
+            historyRequest = null;
+        }
+        detailDirty = false;
+        detailBusy = false;
+        updateBeforeUnload();
+        if (detailDialog) {
+            closeDialog(detailDialog);
+        }
+        for (const element of [detailTitle, detailContent, detailTitle]) {
+            if (element instanceof HTMLElement) {
+                element.textContent = "";
+            }
+        }
+        if (descriptionText) {
+            descriptionText.textContent = "";
+        }
+        if (historyList) {
+            historyList.replaceChildren();
+        }
+        if (conflictServerData) {
+            conflictServerData.replaceChildren();
+        }
+        if (editTitleInput) {
+            editTitleInput.value = "";
+        }
+        if (editDescription) {
+            editDescription.value = "";
+        }
+        if (realtimeAlert) {
+            realtimeAlert.textContent = "";
+            realtimeAlert.hidden = true;
+        }
+        detailState = null;
+        if (auth) {
+            redirectToLogin();
         }
     };
 
@@ -1066,6 +1477,10 @@ export function initTaskUI(app) {
         if (detailRequest) {
             detailRequest.abort();
             detailRequest = null;
+        }
+        if (detailSyncRequest) {
+            detailSyncRequest.abort();
+            detailSyncRequest = null;
         }
         if (historyRequest) {
             historyRequest.abort();
@@ -1149,6 +1564,11 @@ export function initTaskUI(app) {
             moveOpen: false,
             assignOpen: false,
             creatorFallback: null,
+            conflict: null,
+            unavailable: null,
+            realtimeMessage: "",
+            editBase: null,
+            partialConflictSave: false,
             dirty: false,
         };
         detailBusy = false;
@@ -1158,6 +1578,17 @@ export function initTaskUI(app) {
         setInlineError(editError, "");
         setInlineError(assignError, "");
         setInlineError(moveError, "");
+        if (editConflictBox) {
+            editConflictBox.hidden = true;
+        }
+        if (conflictServerData) {
+            conflictServerData.hidden = true;
+            conflictServerData.replaceChildren();
+        }
+        if (realtimeAlert) {
+            realtimeAlert.hidden = true;
+            realtimeAlert.textContent = "";
+        }
         if (detailLoading) {
             detailLoading.hidden = false;
         }
@@ -1322,6 +1753,13 @@ export function initTaskUI(app) {
                 if (!detailState || !detailState.task || detailBusy) {
                     return;
                 }
+                if (
+                    detailState.conflict ||
+                    detailState.unavailable === "deleted" ||
+                    !canEditNow(detailState.task)
+                ) {
+                    return;
+                }
                 if (!editForm.reportValidity()) {
                     return;
                 }
@@ -1331,7 +1769,7 @@ export function initTaskUI(app) {
                 }
                 setInlineError(editError, "");
                 const taskId = detailState.task.id;
-                const payload = {
+                const formValues = {
                     title: editTitleInput ? editTitleInput.value : detailState.task.title,
                     description:
                         editDescription && editDescription.value !== ""
@@ -1339,15 +1777,53 @@ export function initTaskUI(app) {
                             : null,
                     priority: editPriority ? editPriority.value : "normal",
                     due_date: editDue && editDue.value ? editDue.value : null,
-                    expected_task_version: detailState.task.version,
                 };
+                let payload;
+                if (
+                    detailState.partialConflictSave &&
+                    detailState.conflict === null &&
+                    detailState.editBase
+                ) {
+                    const base = detailState.editBase;
+                    payload = { expected_task_version: detailState.task.version };
+                    if (formValues.title !== base.title) {
+                        payload.title = formValues.title;
+                    }
+                    if ((formValues.description || "") !== (base.description || "")) {
+                        payload.description = formValues.description;
+                    }
+                    if (formValues.priority !== base.priority) {
+                        payload.priority = formValues.priority;
+                    }
+                    if ((formValues.due_date || null) !== (base.due_date || null)) {
+                        payload.due_date = formValues.due_date;
+                    }
+                    if (Object.keys(payload).length === 1) {
+                        detailDirty = false;
+                        detailState.dirty = false;
+                        detailState.editing = false;
+                        detailState.partialConflictSave = false;
+                        detailState.editBase = null;
+                        populateTaskDetail({ resetEditValues: true, resetForms: false });
+                        showToast("Актуальные данные задачи загружены.", {
+                            type: "success",
+                        });
+                        return;
+                    }
+                } else {
+                    payload = {
+                        ...formValues,
+                        expected_task_version: detailState.task.version,
+                    };
+                }
                 try {
-                    const response = await apiRequest(`/api/v1/tasks/${encodeURIComponent(taskId)}`, {
-                        method: "PATCH",
-                        csrf: true,
-                        body: payload,
-                    });
-                    app.state.boardVersion = response.board_version;
+                    const response = await withOwnMutation(() =>
+                        apiRequest(`/api/v1/tasks/${encodeURIComponent(taskId)}`, {
+                            method: "PATCH",
+                            csrf: true,
+                            body: payload,
+                        }),
+                    );
                     let boardTask = app.findTask(taskId);
                     if (boardTask) {
                         Object.assign(boardTask, {
@@ -1370,12 +1846,17 @@ export function initTaskUI(app) {
                         detailDirty = false;
                         detailState.dirty = false;
                         detailState.editing = false;
+                        detailState.conflict = null;
+                        detailState.partialConflictSave = false;
+                        detailState.editBase = null;
+                        detailState.realtimeMessage = "";
                         updateBeforeUnload();
                         populateTaskDetail({ resetEditValues: true, resetForms: false });
                         syncMoveForm({ force: false });
                         syncAssignForm({ force: false });
                     }
                     app.renderBoard();
+                    app.markOwnBoardVersion(response.board_version);
                     showToast("Изменения сохранены.", { type: "success" });
                     loadHistory(1);
                     if (editStartButton) {
@@ -1383,20 +1864,54 @@ export function initTaskUI(app) {
                     }
                 } catch (error) {
                     if (error instanceof ApiError && error.status === 401) {
-                        redirectToLogin();
+                        handleAccessLoss({ auth: true });
                         return;
                     }
                     if (error instanceof ApiError && error.status === 409) {
+                        detailState.partialConflictSave = false;
+                        const conflictTaskId = detailState?.taskId;
+                        if (conflictTaskId) {
+                            try {
+                                const rawTask = await apiRequest(
+                                    `/api/v1/tasks/${encodeURIComponent(conflictTaskId)}`,
+                                );
+                                if (detailState && detailState.taskId === conflictTaskId) {
+                                    if (rawTask.archived_at) {
+                                        markTaskArchived(rawTask);
+                                    } else {
+                                        showEditConflict(rawTask);
+                                    }
+                                }
+                            } catch (fetchError) {
+                                if (fetchError instanceof ApiError && fetchError.status === 401) {
+                                    handleAccessLoss({ auth: true });
+                                    return;
+                                }
+                                if (fetchError instanceof ApiError && fetchError.status === 404) {
+                                    if (detailState && detailState.taskId === conflictTaskId) {
+                                        markTaskDeleted();
+                                    }
+                                } else {
+                                    setInlineError(
+                                        editError,
+                                        "Задачу изменили в другом окне. Не удалось получить актуальные данные — введённые значения сохранены, повторите позже.",
+                                    );
+                                }
+                            }
+                        }
                         await app.reloadBoardSafe();
-                        syncDetailTaskFromBoard();
-                        if (detailState) {
+                        if (detailState && detailState.taskId === conflictTaskId) {
                             renderTaskProperties();
                             setEditModeUi();
+                            loadHistory(1);
                         }
+                    } else if (error instanceof ApiError && error.status === 403) {
                         setInlineError(
                             editError,
-                            "Задачу изменили в другом окне. Актуальные данные загружены, ваши введённые значения сохранены — проверьте их и сохраните снова.",
+                            error.message ||
+                                "Недостаточно прав для изменения задачи. Введённые значения сохранены.",
                         );
+                        void app.reloadBoardSafe();
                     } else {
                         setInlineError(
                             editError,
@@ -1406,13 +1921,84 @@ export function initTaskUI(app) {
                 } finally {
                     detailBusy = false;
                     if (editSubmit) {
-                        editSubmit.disabled = false;
+                        editSubmit.disabled = Boolean(
+                            detailState &&
+                                (detailState.conflict ||
+                                    detailState.unavailable === "deleted" ||
+                                    !canEditNow(detailState.task)),
+                        );
                     }
                 }
             });
         }
         if (editCancel) {
             editCancel.addEventListener("click", requestCancelEdit);
+        }
+        if (conflictViewButton && conflictServerData) {
+            conflictViewButton.addEventListener("click", () => {
+                if (!detailState || !detailState.conflict) {
+                    return;
+                }
+                const show = conflictServerData.hidden;
+                if (show) {
+                    fillConflictServerData(detailState.conflict.serverTask);
+                }
+                conflictServerData.hidden = !show;
+                conflictViewButton.textContent = show
+                    ? "Скрыть актуальную версию"
+                    : "Посмотреть актуальную версию";
+            });
+        }
+        if (conflictApplyButton) {
+            conflictApplyButton.addEventListener("click", async () => {
+                if (!detailState || !detailState.conflict || detailBusy) {
+                    return;
+                }
+                const confirmed = await confirmDialog({
+                    title: "Применить мои изменения?",
+                    message:
+                        "Ваши введённые значения будут сохранены поверх актуальной версии задачи. Изменения другого пользователя в этих полях будут заменены.",
+                    confirmLabel: "Применить мои изменения",
+                    cancelLabel: "Отмена",
+                    danger: true,
+                });
+                if (!confirmed || !detailState || !detailState.conflict) {
+                    return;
+                }
+                const serverTask = detailState.conflict.serverTask;
+                detailState.task = applyServerTaskToDetail(serverTask);
+                detailState.conflict = null;
+                detailState.partialConflictSave = true;
+                clearEditConflict({ reloadFields: false });
+                if (editForm) {
+                    editForm.requestSubmit();
+                }
+            });
+        }
+        if (conflictResetButton) {
+            conflictResetButton.addEventListener("click", async () => {
+                if (!detailState || !detailState.conflict) {
+                    return;
+                }
+                const confirmed = await confirmDialog({
+                    title: "Загрузить актуальную версию?",
+                    message:
+                        "Введённые вами изменения будут потеряны. Форма будет заполнена актуальными данными задачи.",
+                    confirmLabel: "Загрузить актуальную версию",
+                    cancelLabel: "Отмена",
+                    danger: true,
+                });
+                if (!confirmed || !detailState || !detailState.conflict) {
+                    return;
+                }
+                const serverTask = detailState.conflict.serverTask;
+                detailState.task = applyServerTaskToDetail(serverTask);
+                detailState.conflict = null;
+                detailState.partialConflictSave = false;
+                resetEditFieldsFromTask();
+                clearEditConflict({ reloadFields: false });
+                renderTaskProperties();
+            });
         }
 
         if (moveColumn) {
@@ -1457,7 +2043,7 @@ export function initTaskUI(app) {
                 const taskId = detailState.task.id;
                 try {
                     await app.moveTaskFromForm(detailState.task, targetColumnId, targetPosition);
-                    syncDetailTaskFromBoard();
+                    syncDetailTaskFromBoard({ force: true });
                     if (detailState) {
                         renderTaskProperties();
                         syncMoveForm({ force: true });
@@ -1529,18 +2115,18 @@ export function initTaskUI(app) {
                 setInlineError(assignError, "");
                 const taskId = detailState.task.id;
                 try {
-                    const response = await apiRequest(
-                        `/api/v1/tasks/${encodeURIComponent(taskId)}/assign`,
-                        {
+                    const response = await withOwnMutation(() =>
+                        apiRequest(`/api/v1/tasks/${encodeURIComponent(taskId)}/assign`, {
                             method: "POST",
                             csrf: true,
                             body: {
-                                assignee_member_id: assignSelect ? assignSelect.value || null : null,
+                                assignee_member_id: assignSelect
+                                    ? assignSelect.value || null
+                                    : null,
                                 expected_task_version: detailState.task.version,
                             },
-                        },
+                        }),
                     );
-                    app.state.boardVersion = response.board_version;
                     const boardTask = app.findTask(taskId);
                     if (boardTask) {
                         Object.assign(boardTask, {
@@ -1557,6 +2143,10 @@ export function initTaskUI(app) {
                             assignee_label: app.memberLabel(response.assignee_member_id),
                             version: response.version,
                         };
+                        detailState.unavailable = null;
+                        if (!detailState.editing || !detailDirty) {
+                            detailState.realtimeMessage = "";
+                        }
                         renderTaskProperties();
                         syncAssignForm({ force: true });
                         detailState.assignOpen = false;
@@ -1567,6 +2157,7 @@ export function initTaskUI(app) {
                         syncMoveForm({ force: false });
                     }
                     app.renderBoard();
+                    app.markOwnBoardVersion(response.board_version);
                     showToast("Исполнитель сохранён.", { type: "success" });
                     loadHistory(1);
                 } catch (error) {
@@ -2023,5 +2614,7 @@ export function initTaskUI(app) {
         openTaskDetail,
         openCreateTask: showCreateDialog,
         openArchive,
+        handleBoardSync,
+        handleAccessLoss,
     };
 }

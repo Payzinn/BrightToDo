@@ -284,7 +284,7 @@ def test_project_actions_follow_server_permissions(
             )
             assert card_match is not None
             card_html = card_match.group(0)
-            assert "data-task-open>" in card_html
+            assert "data-card-menu-toggle" in card_html
             assert "data-drag-handle" not in card_html
             for forbidden in (
                 "data-task-edit>",

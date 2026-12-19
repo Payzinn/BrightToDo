@@ -66,6 +66,7 @@ export function initTaskDragAndDrop({
     onBlocked,
     onDrop,
     onCancel,
+    onDragEnd,
 }) {
     if (!boardEl || !scrollEl) {
         return;
@@ -74,6 +75,8 @@ export function initTaskDragAndDrop({
 
     let pending = null;
     let active = null;
+    let pointerFrame = null;
+    let layoutCache = null;
 
     const removeListeners = () => {
         window.removeEventListener("pointermove", handlePointerMove);
@@ -81,6 +84,64 @@ export function initTaskDragAndDrop({
         window.removeEventListener("pointercancel", handlePointerCancel);
         window.removeEventListener("keydown", handleKeyDown, true);
         window.removeEventListener("blur", handleBlur);
+        window.removeEventListener("resize", invalidateLayout);
+    };
+
+    const invalidateLayout = () => {
+        if (layoutCache) {
+            layoutCache.valid = false;
+        }
+    };
+
+    const handleScrollInvalidation = () => {
+        invalidateLayout();
+    };
+
+    const bindLayoutInvalidation = () => {
+        scrollEl.addEventListener("scroll", handleScrollInvalidation, { passive: true });
+        window.addEventListener("scroll", handleScrollInvalidation, { passive: true });
+    };
+
+    const unbindLayoutInvalidation = () => {
+        scrollEl.removeEventListener("scroll", handleScrollInvalidation);
+        window.removeEventListener("scroll", handleScrollInvalidation);
+    };
+
+    const buildLayoutCache = () => {
+        const columns = [];
+        for (const column of boardEl.querySelectorAll(".board-column")) {
+            if (column.classList.contains("is-column-dragging")) {
+                continue;
+            }
+            const tasksContainer = column.querySelector("[data-column-tasks]");
+            const cards = tasksContainer
+                ? Array.from(tasksContainer.querySelectorAll(".task-card"))
+                      .filter(
+                          (card) =>
+                              !card.classList.contains("is-drag-source") &&
+                              !card.classList.contains("is-filtered") &&
+                              !card.hidden,
+                      )
+                      .map((card) => ({ element: card, rect: card.getBoundingClientRect() }))
+                : [];
+            columns.push({
+                element: column,
+                rect: column.getBoundingClientRect(),
+                tasksContainer,
+                emptyState: tasksContainer
+                    ? tasksContainer.querySelector("[data-column-empty]")
+                    : null,
+                cards,
+            });
+        }
+        return { columns, valid: true };
+    };
+
+    const getLayoutCache = () => {
+        if (!layoutCache || !layoutCache.valid) {
+            layoutCache = buildLayoutCache();
+        }
+        return layoutCache;
     };
 
     const cleanupPending = () => {
@@ -109,25 +170,30 @@ export function initTaskDragAndDrop({
         active.ghost.classList.add("is-outside");
     };
 
-    const findColumnForPoint = (x, y) => {
-        const element = document.elementFromPoint(x, y);
-        if (element) {
-            const directColumn = element.closest(".board-column");
-            if (directColumn && boardEl.contains(directColumn)) {
-                return directColumn;
+    const findColumnForPoint = (x, y, layout) => {
+        let direct = null;
+        for (const entry of layout.columns) {
+            if (
+                x >= entry.rect.left &&
+                x <= entry.rect.right &&
+                y >= entry.rect.top &&
+                y <= entry.rect.bottom
+            ) {
+                direct = entry;
+                break;
             }
+        }
+        if (direct) {
+            return direct;
         }
         let best = null;
         let bestDistance = Infinity;
-        for (const column of boardEl.querySelectorAll(".board-column")) {
-            if (column.classList.contains("is-column-dragging")) {
-                continue;
-            }
-            const rect = column.getBoundingClientRect();
+        for (const entry of layout.columns) {
+            const rect = entry.rect;
             const distance = x < rect.left ? rect.left - x : x > rect.right ? x - rect.right : 0;
             if (distance < bestDistance) {
                 bestDistance = distance;
-                best = column;
+                best = entry;
             }
         }
         if (best && bestDistance <= 48) {
@@ -145,40 +211,39 @@ export function initTaskDragAndDrop({
             markInvalidDrop();
             return;
         }
-        const targetColumnEl = findColumnForPoint(x, y);
-        if (!targetColumnEl) {
+        const layout = getLayoutCache();
+        const targetEntry = findColumnForPoint(x, y, layout);
+        if (!targetEntry || !targetEntry.tasksContainer) {
             markInvalidDrop();
             return;
         }
-        const tasksContainer = targetColumnEl.querySelector("[data-column-tasks]");
-        if (!tasksContainer) {
-            markInvalidDrop();
-            return;
-        }
-        if (active.placeholder.isConnected) {
-            active.placeholder.remove();
-        }
-        const cards = Array.from(tasksContainer.querySelectorAll(".task-card")).filter(
-            (card) =>
-                !card.classList.contains("is-drag-source") &&
-                !card.classList.contains("is-filtered") &&
-                !card.hidden,
-        );
-        let targetIndex = cards.length;
-        for (let index = 0; index < cards.length; index += 1) {
-            const rect = cards[index].getBoundingClientRect();
+        const targetColumnEl = targetEntry.element;
+        const tasksContainer = targetEntry.tasksContainer;
+        let targetIndex = targetEntry.cards.length;
+        for (let index = 0; index < targetEntry.cards.length; index += 1) {
+            const rect = targetEntry.cards[index].rect;
             if (y < rect.top + rect.height / 2) {
                 targetIndex = index;
                 break;
             }
         }
         const targetColumnId = targetColumnEl.dataset.columnId || "";
+        const sameSlot =
+            active.placeholder.isConnected &&
+            active.targetColumnId === targetColumnId &&
+            active.targetIndex === targetIndex;
+        if (sameSlot) {
+            return;
+        }
+        if (active.placeholder.isConnected) {
+            active.placeholder.remove();
+        }
         const isOrigin =
             targetColumnId === active.sourceColumnId && targetIndex === active.sourceIndex;
         active.placeholder.classList.toggle("is-origin", isOrigin);
 
-        const emptyState = tasksContainer.querySelector("[data-column-empty]");
-        const referenceCard = cards[targetIndex] || null;
+        const referenceCard = targetEntry.cards[targetIndex]?.element || null;
+        const emptyState = targetEntry.emptyState;
         if (referenceCard) {
             tasksContainer.insertBefore(active.placeholder, referenceCard);
         } else if (emptyState) {
@@ -194,6 +259,7 @@ export function initTaskDragAndDrop({
         active.targetColumnEl = targetColumnEl;
         active.targetColumnId = targetColumnId;
         active.targetIndex = targetIndex;
+        layoutCache.valid = false;
     };
 
     const updateGhost = (x, y) => {
@@ -262,6 +328,7 @@ export function initTaskDragAndDrop({
                 }
             }
             if (scrolled) {
+                invalidateLayout();
                 updateDropTarget(lastX, lastY);
             }
             if (active) {
@@ -337,6 +404,9 @@ export function initTaskDragAndDrop({
         card.classList.add("is-drag-source");
         sourceColumnEl.classList.add("is-drag-origin-column");
         document.body.classList.add("is-dragging-active");
+        layoutCache = null;
+        bindLayoutInvalidation();
+        window.addEventListener("resize", invalidateLayout);
         try {
             scrollEl.setPointerCapture(event.pointerId);
         } catch {
@@ -350,6 +420,13 @@ export function initTaskDragAndDrop({
     };
 
     const cleanupActive = () => {
+        if (pointerFrame !== null) {
+            window.cancelAnimationFrame(pointerFrame);
+            pointerFrame = null;
+        }
+        unbindLayoutInvalidation();
+        window.removeEventListener("resize", invalidateLayout);
+        layoutCache = null;
         if (!active) {
             return null;
         }
@@ -374,6 +451,9 @@ export function initTaskDragAndDrop({
         removeListeners();
         const finished = cleanupActive();
         pending = null;
+        if (typeof onDragEnd === "function") {
+            onDragEnd({ cancelled });
+        }
         if (!finished) {
             return;
         }
@@ -429,8 +509,18 @@ export function initTaskDragAndDrop({
             return;
         }
         event.preventDefault();
-        updateGhost(event.clientX, event.clientY);
-        updateDropTarget(event.clientX, event.clientY);
+        active.lastX = event.clientX;
+        active.lastY = event.clientY;
+        if (pointerFrame === null) {
+            pointerFrame = window.requestAnimationFrame(() => {
+                pointerFrame = null;
+                if (!active) {
+                    return;
+                }
+                updateGhost(active.lastX, active.lastY);
+                updateDropTarget(active.lastX, active.lastY);
+            });
+        }
     }
 
     function handlePointerUp(event) {
@@ -441,6 +531,12 @@ export function initTaskDragAndDrop({
         if (!active || event.pointerId !== active.pointerId) {
             return;
         }
+        if (pointerFrame !== null) {
+            window.cancelAnimationFrame(pointerFrame);
+            pointerFrame = null;
+        }
+        active.lastX = event.clientX;
+        active.lastY = event.clientY;
         updateGhost(event.clientX, event.clientY);
         updateDropTarget(event.clientX, event.clientY);
         finish({ cancelled: false });
@@ -534,6 +630,7 @@ export function initColumnDragAndDrop({
     onBlocked,
     onDrop,
     onCancel,
+    onDragEnd,
 }) {
     if (!boardEl || !scrollEl) {
         return;
@@ -725,6 +822,9 @@ export function initColumnDragAndDrop({
         removeListeners();
         const finished = cleanupActive();
         pending = null;
+        if (typeof onDragEnd === "function") {
+            onDragEnd({ cancelled });
+        }
         if (!finished) {
             return;
         }

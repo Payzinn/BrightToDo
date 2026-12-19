@@ -4,13 +4,32 @@
 
 {% block content %}
 {% set is_private = project.visibility == "private" %}
+<svg class="icon-sprite" aria-hidden="true" focusable="false" width="0" height="0">
+    <defs>
+        <symbol id="icon-grip" viewBox="0 0 20 20">
+            <circle cx="7" cy="5" r="1.5" fill="currentColor"/><circle cx="13" cy="5" r="1.5" fill="currentColor"/>
+            <circle cx="7" cy="10" r="1.5" fill="currentColor"/><circle cx="13" cy="10" r="1.5" fill="currentColor"/>
+            <circle cx="7" cy="15" r="1.5" fill="currentColor"/><circle cx="13" cy="15" r="1.5" fill="currentColor"/>
+        </symbol>
+        <symbol id="icon-calendar" viewBox="0 0 24 24">
+            <path d="M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </symbol>
+        <symbol id="icon-check" viewBox="0 0 24 24">
+            <path d="M20 6L9 17l-5-5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </symbol>
+        <symbol id="icon-completed" viewBox="0 0 24 24">
+            <path d="M22 11.08V12a10 10 0 11-5.93-9.14M22 4L12 14.01l-3-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </symbol>
+    </defs>
+</svg>
 <div class="project-workspace" data-project-workspace data-project-id="{{ project.id }}">
     <div class="project-bar">
         <div class="project-title-row">
-            <h1 title="{{ project.name }}">{{ project.name }}</h1>
+            <h1 title="{{ project.name }}" data-project-title>{{ project.name }}</h1>
             <span
                 class="visibility-icon"
                 role="img"
+                data-project-visibility
                 aria-label="{{ 'Закрытый проект' if is_private else 'Открытый проект' }}"
                 title="{{ 'Закрытый проект — доступен владельцу и участникам проекта' if is_private else 'Открытый проект — доступен участникам компании с правом просмотра проектов' }}"
             >
@@ -76,8 +95,10 @@
         </div>
     </div>
 
+    <div class="sync-status" data-sync-status role="status" aria-live="polite" hidden></div>
+
     {% if project.archived_at %}
-        <div class="alert alert-info archive-banner" role="status">
+        <div class="alert alert-info archive-banner" data-archive-banner role="status">
             Проект в архиве: задачи и структура доски доступны только для чтения.
         </div>
     {% endif %}
@@ -165,9 +186,7 @@
                                         title="Перетащить колонку. Клавиши ← и → перемещают колонку"
                                     >
                                         <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" focusable="false">
-                                            <circle cx="7" cy="5" r="1.5" fill="currentColor"/><circle cx="13" cy="5" r="1.5" fill="currentColor"/>
-                                            <circle cx="7" cy="10" r="1.5" fill="currentColor"/><circle cx="13" cy="10" r="1.5" fill="currentColor"/>
-                                            <circle cx="7" cy="15" r="1.5" fill="currentColor"/><circle cx="13" cy="15" r="1.5" fill="currentColor"/>
+                                            <use href="#icon-grip"></use>
                                         </svg>
                                     </button>
                                 {% endif %}
@@ -176,7 +195,7 @@
                                 {% if column.is_completed %}
                                     <span class="column-completed-icon" data-column-completed-badge role="img" aria-label="Завершающая колонка" title="Завершающая колонка">
                                         <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false">
-                                            <path d="M22 11.08V12a10 10 0 11-5.93-9.14M22 4L12 14.01l-3-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                                            <use href="#icon-completed"></use>
                                         </svg>
                                     </span>
                                 {% endif %}
@@ -214,6 +233,13 @@
                 </div>
             </div>
         </section>
+        <div class="menu-popover card-menu-popover shared-card-menu" id="task-card-menu" data-shared-card-menu role="menu" aria-label="Действия задачи" hidden>
+            <button type="button" class="menu-item" role="menuitem" data-shared-task-action="open">Открыть</button>
+            <button type="button" class="menu-item" role="menuitem" data-shared-task-action="edit">Редактировать</button>
+            <button type="button" class="menu-item" role="menuitem" data-shared-task-action="move">Переместить…</button>
+            <button type="button" class="menu-item" role="menuitem" data-shared-task-action="assign">Назначить исполнителя</button>
+            <button type="button" class="menu-item menu-item-danger" role="menuitem" data-shared-task-action="archive">В архив</button>
+        </div>
     {% else %}
         <section class="card panel" id="board">
             <h2>Доска задач</h2>
@@ -470,6 +496,7 @@
             <div class="modal-body task-modal-body" data-task-detail-body>
                 <div class="alert alert-info" data-task-detail-loading>Загрузка задачи…</div>
                 <div class="alert alert-error" data-task-detail-error role="alert" hidden></div>
+                <div class="alert alert-warning" data-task-detail-realtime-alert role="alert" hidden></div>
                 <div data-task-detail-content hidden>
                     <div class="task-modal-grid">
                         <div class="task-modal-main">
@@ -481,6 +508,15 @@
                                 <p class="task-description-text" data-task-description-text></p>
                             </div>
                             <form class="form task-edit-form" id="task-edit-form" data-task-edit-form hidden>
+                                <div class="alert alert-warning task-conflict" data-task-edit-conflict role="alert" hidden>
+                                    <p data-task-conflict-message>Задача изменена другим пользователем. Ваши несохранённые изменения сохранены в форме.</p>
+                                    <div class="task-conflict-actions">
+                                        <button type="button" class="button button-secondary button-small" data-task-conflict-view>Посмотреть актуальную версию</button>
+                                        <button type="button" class="button button-small" data-task-conflict-apply>Применить мои изменения</button>
+                                        <button type="button" class="button button-secondary button-small" data-task-conflict-reset>Загрузить актуальную версию</button>
+                                    </div>
+                                    <div class="conflict-server-data" data-task-conflict-server hidden></div>
+                                </div>
                                 <div class="field">
                                     <label for="task-edit-description">Описание</label>
                                     <textarea id="task-edit-description" name="description" maxlength="10000" rows="5" data-task-edit-description></textarea>
@@ -536,7 +572,7 @@
                                     <div class="alert alert-error" data-task-move-error role="alert" hidden></div>
                                 </form>
                                 <div class="property-row">
-                                    <span class="property-label">Статус</span>
+                                    <span class="property-label">Состояние</span>
                                     <span class="property-value" data-task-property-status></span>
                                 </div>
                                 <div class="property-row">
@@ -578,8 +614,8 @@
                                     <span class="property-label">Создана</span>
                                     <span class="property-value" data-task-property-created></span>
                                 </div>
-                                <div class="property-row">
-                                    <span class="property-label">Завершена</span>
+                                <div class="property-row" data-task-property-completed-row hidden>
+                                    <span class="property-label">Дата завершения</span>
                                     <span class="property-value" data-task-property-completed></span>
                                 </div>
                             </div>

@@ -171,9 +171,9 @@
                     <span class="property-value">{{ current_column.name if current_column else "—" }}</span>
                 </div>
                 <div class="property-row">
-                    <span class="property-label">Статус</span>
+                    <span class="property-label">Состояние</span>
                     <span class="property-value">
-                        {% if task.archived_at %}В архиве{% elif task.completed_at %}Завершена{% else %}В работе{% endif %}
+                        {% if task.completed_at %}Завершена{% else %}Не завершена{% endif %}
                     </span>
                 </div>
                 <div class="property-row">
@@ -198,10 +198,12 @@
                     <span class="property-label">Создана</span>
                     <span class="property-value">{{ task.created_at.strftime("%d.%m.%Y %H:%M UTC") }}</span>
                 </div>
-                <div class="property-row">
-                    <span class="property-label">Завершена</span>
-                    <span class="property-value">{{ task.completed_at.strftime("%d.%m.%Y %H:%M UTC") if task.completed_at else "Нет" }}</span>
-                </div>
+                {% if task.completed_at %}
+                    <div class="property-row">
+                        <span class="property-label">Дата завершения</span>
+                        <span class="property-value">{{ task.completed_at.strftime("%d.%m.%Y %H:%M UTC") }}</span>
+                    </div>
+                {% endif %}
             </div>
         </section>
 

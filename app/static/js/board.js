@@ -1,6 +1,7 @@
 import { ApiError, apiRequest } from "./api.js";
 import { initColumnDragAndDrop, initTaskDragAndDrop } from "./drag-drop.js";
 import { createBoardFilters } from "./filters.js";
+import { initBoardRealtime } from "./realtime.js";
 import { initTaskUI } from "./tasks.js";
 import {
     bindModal,
@@ -12,27 +13,13 @@ import {
     showToast,
 } from "./ui.js";
 
-const ICON_GRIP = `
-<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" focusable="false">
-    <circle cx="7" cy="5" r="1.5" fill="currentColor"/><circle cx="13" cy="5" r="1.5" fill="currentColor"/>
-    <circle cx="7" cy="10" r="1.5" fill="currentColor"/><circle cx="13" cy="10" r="1.5" fill="currentColor"/>
-    <circle cx="7" cy="15" r="1.5" fill="currentColor"/><circle cx="13" cy="15" r="1.5" fill="currentColor"/>
-</svg>`;
-
-const ICON_CALENDAR = `
-<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" focusable="false">
-    <path d="M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>`;
-
-const ICON_CHECK = `
-<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" focusable="false">
-    <path d="M20 6L9 17l-5-5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>`;
-
-const ICON_COMPLETED_COLUMN = `
-<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false">
-    <path d="M22 11.08V12a10 10 0 11-5.93-9.14M22 4L12 14.01l-3-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>`;
+const PRIORITY_CLASSES = [
+    "priority-border-low",
+    "priority-border-normal",
+    "priority-border-high",
+    "priority-border-urgent",
+];
+const SVG_NS = "http://www.w3.org/2000/svg";
 
 function createElement(tag, className, text) {
     const element = document.createElement(tag);
@@ -45,10 +32,16 @@ function createElement(tag, className, text) {
     return element;
 }
 
-function iconFromHtml(html) {
-    const template = document.createElement("template");
-    template.innerHTML = html.trim();
-    return template.content.firstElementChild;
+function createIcon(symbolId, width = 16, height = 16) {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("width", String(width));
+    svg.setAttribute("height", String(height));
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    const use = document.createElementNS(SVG_NS, "use");
+    use.setAttribute("href", `#${symbolId}`);
+    svg.append(use);
+    return svg;
 }
 
 function redirectToLogin() {
@@ -67,6 +60,10 @@ function initialsFor(label) {
         .slice(0, 2)
         .map((part) => part.slice(0, 1).toLocaleUpperCase("ru-RU"))
         .join("");
+}
+
+function compareByPosition(left, right) {
+    return left.position - right.position || String(left.id).localeCompare(String(right.id));
 }
 
 export function initProjectBoard() {
@@ -91,21 +88,64 @@ export function initProjectBoard() {
         return;
     }
 
+    const hydrateColumnsFromDom = () => {
+        const columns = [];
+        for (const columnEl of boardEl.querySelectorAll(":scope > .board-column")) {
+            const columnId = columnEl.dataset.columnId || "";
+            const tasks = [];
+            for (const card of columnEl.querySelectorAll(".task-card")) {
+                const titleEl = card.querySelector(".task-card-title");
+                const assigneeChip = card.querySelector(".assignee-chip");
+                const assigneeLabel =
+                    assigneeChip && !assigneeChip.classList.contains("assignee-empty")
+                        ? assigneeChip.querySelector(".assignee-name")?.textContent || null
+                        : null;
+                tasks.push({
+                    id: card.dataset.taskId,
+                    column_id: columnId,
+                    title: titleEl ? titleEl.textContent || "" : "",
+                    priority: card.dataset.priority || "normal",
+                    due_date: card.dataset.dueDate || null,
+                    assignee_member_id: card.dataset.assigneeId || null,
+                    assignee_label: assigneeLabel,
+                    position: Number(card.dataset.position || 0),
+                    version: Number(card.dataset.version || 1),
+                    completed_at: card.dataset.completedAt || null,
+                    archived_at: null,
+                });
+            }
+            tasks.sort(compareByPosition);
+            columns.push({
+                id: columnId,
+                name: columnEl.querySelector("[data-column-name]")?.textContent || "",
+                position: Number(columnEl.dataset.position || columns.length),
+                is_completed: columnEl.dataset.isCompleted === "true",
+                tasks,
+            });
+        }
+        columns.sort(compareByPosition);
+        return columns;
+    };
+
+    const initialVersion = Number(initial.boardVersion || 1);
     const state = {
         projectId: initial.projectId,
+        companyId: initial.companyId || null,
         boardId: initial.boardId,
-        boardVersion: initial.boardVersion,
+        boardVersion: initialVersion,
+        syncedVersion: initialVersion,
+        projectName: initial.projectName || "",
+        projectVisibility: initial.projectVisibility || "open",
         projectArchived: Boolean(initial.projectArchived),
-        permissions: initial.permissions || {},
+        today: initial.today || localTodayIso(),
+        permissions: { ...(initial.permissions || {}) },
         currentMemberId: initial.currentMemberId,
         members: Array.isArray(initial.members) ? initial.members : [],
         priorityLabels: initial.priorityLabels || {},
-        columns: (initial.columns || []).map((column) => ({
-            ...column,
-            tasks: (column.tasks || []).map((task) => ({ ...task })),
-        })),
+        columns: hydrateColumnsFromDom(),
         pendingTaskIds: new Set(),
         pendingColumnIds: new Set(),
+        inFlightMutations: 0,
         busy: false,
         dragging: false,
     };
@@ -121,9 +161,7 @@ export function initProjectBoard() {
     };
 
     const findColumn = (columnId) => state.columns.find((column) => column.id === columnId) || null;
-
-    const findColumnIndex = (columnId) =>
-        state.columns.findIndex((column) => column.id === columnId);
+    const findColumnIndex = (columnId) => state.columns.findIndex((column) => column.id === columnId);
 
     const memberLabel = (memberId) => {
         if (!memberId) {
@@ -155,14 +193,15 @@ export function initProjectBoard() {
         );
     };
 
-    const isBoardBusy = () => {
-        return (
+    const isBoardBusy = () =>
+        Boolean(
             state.busy ||
-            state.pendingTaskIds.size > 0 ||
-            state.pendingColumnIds.size > 0 ||
-            state.dragging
+                state.inFlightMutations > 0 ||
+                state.pendingTaskIds.size > 0 ||
+                state.pendingColumnIds.size > 0 ||
+                state.dragging ||
+                document.body.classList.contains("is-dragging-active"),
         );
-    };
 
     const snapshotColumns = () =>
         state.columns.map((column) => ({
@@ -170,19 +209,120 @@ export function initProjectBoard() {
             tasks: column.tasks.map((task) => ({ ...task })),
         }));
 
-    const isTaskOverdue = (task, todayIso) => {
-        return Boolean(task.due_date && !task.completed_at && task.due_date < todayIso);
-    };
+    const isTaskOverdue = (task, todayIso) =>
+        Boolean(task.due_date && !task.completed_at && task.due_date < todayIso);
 
     let filters = null;
     let taskUI = null;
+    let realtimeHandle = null;
+    const cardElements = new Map();
+    const columnElements = new Map();
 
-    const createTaskCard = (task, column) => {
-        const todayIso = localTodayIso();
-        const canDrag = canDragTask(task);
-        const editable = canEditTask();
-        const assignable = canAssignTask();
+    const snapshotCardState = (task) => ({
+        title: task.title,
+        priority: task.priority || "normal",
+        due_date: task.due_date || null,
+        assignee_member_id: task.assignee_member_id || null,
+        assignee_label: task.assignee_label || null,
+        completed_at: task.completed_at || null,
+        overdue: isTaskOverdue(task, state.today),
+        canDrag: canDragTask(task),
+        pending: state.pendingTaskIds.has(task.id),
+    });
+
+    const createDragGrip = (task) => {
+        const grip = createElement("span", "drag-grip");
+        grip.dataset.dragHandle = "";
+        grip.setAttribute("role", "img");
+        grip.setAttribute("aria-label", `Перетащить задачу «${task.title}»`);
+        grip.title = "Перетащить задачу";
+        grip.append(createIcon("icon-grip"));
+        return grip;
+    };
+
+    const createMenuToggle = (task) => {
+        const button = createElement("button", "icon-button card-menu-toggle", "⋯");
+        button.type = "button";
+        button.dataset.cardMenuToggle = "";
+        button.setAttribute("aria-haspopup", "menu");
+        button.setAttribute("aria-expanded", "false");
+        button.setAttribute("aria-label", `Действия задачи «${task.title}»`);
+        button.title = "Действия задачи";
+        return button;
+    };
+
+    const createDueElement = (task, todayIso) => {
         const overdue = isTaskOverdue(task, todayIso);
+        const due = createElement("span", `task-due${overdue ? " is-overdue" : ""}`);
+        due.dataset.taskDue = "";
+        due.append(createIcon("icon-calendar", 12, 12));
+        const labelText = overdue
+            ? `Просрочено · ${formatShortDate(task.due_date)}`
+            : formatShortDate(task.due_date);
+        const label = createElement("span", "", labelText);
+        label.dataset.taskDueLabel = "";
+        due.append(label);
+        return due;
+    };
+
+    const createAssigneeElement = (task) => {
+        if (task.assignee_label) {
+            const assignee = createElement("span", "assignee-chip");
+            assignee.title = task.assignee_label;
+            const avatar = createElement("span", "assignee-avatar", initialsFor(task.assignee_label));
+            avatar.setAttribute("aria-hidden", "true");
+            const assigneeName = createElement("span", "assignee-name", task.assignee_label);
+            assignee.append(avatar, assigneeName);
+            return assignee;
+        }
+        const assignee = createElement("span", "assignee-chip assignee-empty");
+        assignee.title = "Без исполнителя";
+        const avatar = createElement("span", "assignee-avatar", "–");
+        avatar.setAttribute("aria-hidden", "true");
+        assignee.append(avatar, createElement("span", "assignee-name", "Без исполнителя"));
+        return assignee;
+    };
+
+    const createCompletedElement = () => {
+        const completed = createElement("span", "status-chip status-done");
+        completed.append(createIcon("icon-check", 12, 12), document.createTextNode("Завершена"));
+        return completed;
+    };
+
+    const renderCardMeta = (meta, task, todayIso) => {
+        meta.replaceChildren();
+        if (task.due_date) {
+            meta.append(createDueElement(task, todayIso));
+        }
+        meta.append(createAssigneeElement(task));
+        if (task.completed_at) {
+            meta.append(createCompletedElement());
+        }
+    };
+
+    const applyCardDataset = (card, task) => {
+        const values = {
+            version: String(task.version),
+            position: String(task.position),
+            priority: task.priority || "normal",
+            assigneeId: task.assignee_member_id || "",
+            dueDate: task.due_date || "",
+            completedAt: task.completed_at || "",
+        };
+        for (const [key, value] of Object.entries(values)) {
+            if (card.dataset[key] !== value) {
+                card.dataset[key] = value;
+            }
+        }
+        const canDrag = canDragTask(task);
+        const dragValue = canDrag ? "true" : "false";
+        if (card.dataset.canDrag !== dragValue) {
+            card.dataset.canDrag = dragValue;
+        }
+    };
+
+    const createTaskCard = (task) => {
+        const canDrag = canDragTask(task);
         const classes = [
             "task-card",
             `priority-border-${task.priority || "normal"}`,
@@ -193,68 +333,20 @@ export function initProjectBoard() {
             .join(" ");
         const card = createElement("article", classes);
         card.dataset.taskId = task.id;
-        card.dataset.columnId = column.id;
-        card.dataset.version = String(task.version);
-        card.dataset.position = String(task.position);
-        card.dataset.priority = task.priority || "normal";
-        card.dataset.assigneeId = task.assignee_member_id || "";
-        card.dataset.dueDate = task.due_date || "";
-        card.dataset.completedAt = task.completed_at || "";
-        card.dataset.canDrag = canDrag ? "true" : "false";
         card.tabIndex = -1;
+        applyCardDataset(card, task);
 
         const top = createElement("div", "task-card-top");
-        top.append(
-            createElement(
-                "span",
-                `priority-badge priority-${task.priority || "normal"}`,
-                state.priorityLabels[task.priority] || task.priority || "Обычный",
-            ),
+        const priority = createElement(
+            "span",
+            `priority-badge priority-${task.priority || "normal"}`,
+            state.priorityLabels[task.priority] || task.priority || "Обычный",
         );
-        const controls = createElement("div", "task-card-controls");
+        top.append(priority);
         if (canDrag) {
-            const grip = createElement("span", "drag-grip");
-            grip.dataset.dragHandle = "";
-            grip.setAttribute("role", "img");
-            grip.setAttribute("aria-label", `Перетащить задачу «${task.title}»`);
-            grip.title = "Перетащить задачу";
-            grip.append(iconFromHtml(ICON_GRIP));
-            controls.append(grip);
+            top.append(createDragGrip(task));
         }
-
-        const menu = createElement("details", "menu card-menu");
-        const summary = createElement("summary", "icon-button card-menu-toggle", "⋯");
-        summary.setAttribute("aria-label", `Действия задачи «${task.title}»`);
-        summary.title = "Действия задачи";
-        const popover = createElement("div", "menu-popover card-menu-popover");
-        popover.setAttribute("role", "menu");
-        const addItem = (label, attr, { danger = false } = {}) => {
-            const button = createElement(
-                "button",
-                `menu-item${danger ? " menu-item-danger" : ""}`,
-                label,
-            );
-            button.type = "button";
-            button.setAttribute("role", "menuitem");
-            button.dataset[attr] = "";
-            popover.append(button);
-        };
-        addItem("Открыть", "taskOpen");
-        if (editable) {
-            addItem("Редактировать", "taskEdit");
-        }
-        if (canDrag) {
-            addItem("Переместить…", "taskMove");
-        }
-        if (assignable) {
-            addItem("Назначить исполнителя", "taskAssign");
-        }
-        if (editable) {
-            addItem("В архив", "taskArchive", { danger: true });
-        }
-        menu.append(summary, popover);
-        controls.append(menu);
-        top.append(controls);
+        top.append(createMenuToggle(task));
         card.append(top);
 
         const titleLink = createElement("a", "task-card-title", task.title);
@@ -264,59 +356,72 @@ export function initProjectBoard() {
         card.append(titleLink);
 
         const meta = createElement("div", "task-card-meta");
-        if (task.due_date) {
-            const due = createElement("span", `task-due${overdue ? " is-overdue" : ""}`);
-            due.dataset.taskDue = "";
-            due.append(iconFromHtml(ICON_CALENDAR));
-            const label = overdue
-                ? `Просрочено · ${formatShortDate(task.due_date)}`
-                : formatShortDate(task.due_date);
-            const dueLabel = createElement("span", "", label);
-            dueLabel.dataset.taskDueLabel = "";
-            due.append(dueLabel);
-            meta.append(due);
-        }
-        if (task.assignee_label) {
-            const assignee = createElement("span", "assignee-chip");
-            assignee.title = task.assignee_label;
-            const avatar = createElement("span", "assignee-avatar", initialsFor(task.assignee_label));
-            avatar.setAttribute("aria-hidden", "true");
-            const assigneeName = createElement("span", "assignee-name", task.assignee_label);
-            assignee.append(avatar, assigneeName);
-            meta.append(assignee);
-        } else {
-            const assignee = createElement("span", "assignee-chip assignee-empty");
-            assignee.title = "Без исполнителя";
-            const avatar = createElement("span", "assignee-avatar", "–");
-            avatar.setAttribute("aria-hidden", "true");
-            assignee.append(avatar, createElement("span", "assignee-name", "Без исполнителя"));
-            meta.append(assignee);
-        }
-        if (task.completed_at) {
-            const completed = createElement("span", "status-chip status-done");
-            completed.append(iconFromHtml(ICON_CHECK), document.createTextNode("Завершена"));
-            meta.append(completed);
-        }
+        renderCardMeta(meta, task, state.today);
         card.append(meta);
+        card.__taskSnapshot = snapshotCardState(task);
         return card;
     };
 
-    const createColumnElement = (column, index) => {
-        const totalColumns = state.columns.length;
-        const pending = state.pendingColumnIds.has(column.id);
-        const classes = [
-            "board-column",
-            column.is_completed ? "is-completed-column" : "",
-            pending ? "is-pending" : "",
-        ]
-            .filter(Boolean)
-            .join(" ");
-        const columnEl = createElement("section", classes);
-        columnEl.dataset.columnId = column.id;
-        columnEl.dataset.position = String(column.position);
-        columnEl.dataset.isCompleted = column.is_completed ? "true" : "false";
-        columnEl.setAttribute("aria-label", `Колонка ${column.name}`);
+    const updateTaskCard = (card, task, todayIso, forceRefresh) => {
+        const previous = card.__taskSnapshot || null;
+        const next = snapshotCardState(task);
+        applyCardDataset(card, task);
 
+        if (!previous || previous.canDrag !== next.canDrag || forceRefresh) {
+            const grip = card.querySelector("[data-drag-handle]");
+            if (next.canDrag && !grip) {
+                const toggle = card.querySelector("[data-card-menu-toggle]");
+                card.querySelector(".task-card-top")?.insertBefore(createDragGrip(task), toggle || null);
+            } else if (!next.canDrag && grip) {
+                grip.remove();
+            }
+        }
+        if (!previous || previous.priority !== next.priority || forceRefresh) {
+            const badge = card.querySelector(".priority-badge");
+            if (badge) {
+                badge.className = `priority-badge priority-${next.priority}`;
+                badge.textContent =
+                    state.priorityLabels[next.priority] || next.priority || "Обычный";
+            }
+        }
+        if (!previous || previous.title !== next.title) {
+            const titleLink = card.querySelector(".task-card-title");
+            if (titleLink) {
+                titleLink.textContent = next.title;
+                titleLink.title = next.title;
+                titleLink.href = `/tasks/${encodeURIComponent(task.id)}`;
+            }
+            const toggle = card.querySelector("[data-card-menu-toggle]");
+            if (toggle) {
+                toggle.setAttribute("aria-label", `Действия задачи «${next.title}»`);
+            }
+            const grip = card.querySelector("[data-drag-handle]");
+            if (grip) {
+                grip.setAttribute("aria-label", `Перетащить задачу «${next.title}»`);
+            }
+        }
+        const metaChanged =
+            !previous ||
+            previous.due_date !== next.due_date ||
+            previous.overdue !== next.overdue ||
+            previous.completed_at !== next.completed_at ||
+            previous.assignee_member_id !== next.assignee_member_id ||
+            previous.assignee_label !== next.assignee_label;
+        if (metaChanged) {
+            const meta = card.querySelector(".task-card-meta");
+            if (meta) {
+                renderCardMeta(meta, task, todayIso);
+            }
+        }
+        for (const className of PRIORITY_CLASSES) {
+            card.classList.toggle(className, className === `priority-border-${next.priority}`);
+        }
+        card.classList.toggle("is-completed", Boolean(next.completed_at));
+        card.classList.toggle("is-pending", Boolean(next.pending));
+        card.__taskSnapshot = next;
+    };
+
+    const createColumnHeader = (column, index, totalColumns) => {
         const header = createElement("header", "board-column-header");
         if (canManageColumns()) {
             const handle = createElement("button", "icon-button column-drag-handle");
@@ -327,7 +432,7 @@ export function initProjectBoard() {
                 `Перетащить колонку ${column.name}. Стрелки влево и вправо перемещают колонку`,
             );
             handle.title = "Перетащить колонку. Клавиши ← и → перемещают колонку";
-            handle.append(iconFromHtml(ICON_GRIP));
+            handle.append(createIcon("icon-grip"));
             header.append(handle);
         }
         const title = createElement("h3", "", column.name);
@@ -344,7 +449,7 @@ export function initProjectBoard() {
             badge.setAttribute("role", "img");
             badge.setAttribute("aria-label", "Завершающая колонка");
             badge.title = "Завершающая колонка";
-            badge.append(iconFromHtml(ICON_COMPLETED_COLUMN));
+            badge.append(createIcon("icon-completed", 15, 15));
             header.append(badge);
         }
         if (canManageColumns()) {
@@ -383,16 +488,12 @@ export function initProjectBoard() {
             menu.append(summary, popover);
             header.append(menu);
         }
-        columnEl.append(header);
+        return header;
+    };
 
-        const tasksContainer = createElement("div", "board-tasks");
-        tasksContainer.dataset.columnTasks = "";
-        for (const task of column.tasks) {
-            tasksContainer.append(createTaskCard(task, column));
-        }
+    const createColumnEmpty = () => {
         const emptyState = createElement("div", "column-empty");
         emptyState.dataset.columnEmpty = "";
-        emptyState.hidden = column.tasks.length > 0;
         const emptyText = createElement("span", "", "Задач нет");
         emptyText.dataset.columnEmptyText = "";
         emptyState.append(emptyText);
@@ -404,21 +505,187 @@ export function initProjectBoard() {
             );
             emptyAdd.type = "button";
             emptyAdd.dataset.openCreateTask = "";
-            emptyAdd.dataset.columnId = column.id;
             emptyState.append(emptyAdd);
         }
-        tasksContainer.append(emptyState);
-        columnEl.append(tasksContainer);
+        return emptyState;
+    };
 
+    const createColumnAddButton = () => {
+        const addButton = createElement("button", "column-add-task", "+ Добавить задачу");
+        addButton.type = "button";
+        addButton.dataset.openCreateTask = "";
+        return addButton;
+    };
+
+    const createColumnElement = (column, index, totalColumns) => {
+        const classes = ["board-column", column.is_completed ? "is-completed-column" : ""]
+            .filter(Boolean)
+            .join(" ");
+        const columnEl = createElement("section", classes);
+        columnEl.dataset.columnId = column.id;
+        columnEl.dataset.position = String(column.position);
+        columnEl.dataset.isCompleted = column.is_completed ? "true" : "false";
+        columnEl.setAttribute("aria-label", `Колонка ${column.name}`);
+        columnEl.__manageColumns = canManageColumns();
+        columnEl.__canCreate = canCreateTask();
+        columnEl.append(createColumnHeader(column, index, totalColumns));
+
+        const tasksContainer = createElement("div", "board-tasks");
+        tasksContainer.dataset.columnTasks = "";
+        for (const task of column.tasks) {
+            const card = createTaskCard(task);
+            cardElements.set(task.id, card);
+            tasksContainer.append(card);
+        }
+        tasksContainer.append(createColumnEmpty());
+        columnEl.append(tasksContainer);
         if (canCreateTask()) {
-            const addButton = createElement("button", "column-add-task", "+ Добавить задачу");
-            addButton.type = "button";
-            addButton.dataset.openCreateTask = "";
-            addButton.dataset.columnId = column.id;
-            addButton.hidden = column.tasks.length === 0;
-            columnEl.append(addButton);
+            columnEl.append(createColumnAddButton());
         }
         return columnEl;
+    };
+
+    const syncColumnHeader = (columnEl, column, index, totalColumns) => {
+        const manage = canManageColumns();
+        if (columnEl.__manageColumns !== manage) {
+            const header = columnEl.querySelector(".board-column-header");
+            if (header) {
+                header.replaceWith(createColumnHeader(column, index, totalColumns));
+            }
+            columnEl.__manageColumns = manage;
+            return;
+        }
+        const header = columnEl.querySelector(".board-column-header");
+        if (!header) {
+            return;
+        }
+        const title = header.querySelector("[data-column-name]");
+        if (title && title.textContent !== column.name) {
+            title.textContent = column.name;
+            title.title = column.name;
+        }
+        columnEl.setAttribute("aria-label", `Колонка ${column.name}`);
+        const badge = header.querySelector("[data-column-completed-badge]");
+        if (column.is_completed && !badge) {
+            const newBadge = createElement("span", "column-completed-icon");
+            newBadge.dataset.columnCompletedBadge = "";
+            newBadge.setAttribute("role", "img");
+            newBadge.setAttribute("aria-label", "Завершающая колонка");
+            newBadge.title = "Завершающая колонка";
+            newBadge.append(createIcon("icon-completed", 15, 15));
+            const menu = header.querySelector(".column-menu");
+            header.insertBefore(newBadge, menu || null);
+        } else if (!column.is_completed && badge) {
+            badge.remove();
+        }
+        if (manage) {
+            const menu = header.querySelector(".column-menu");
+            if (menu) {
+                const summary = menu.querySelector(":scope > summary");
+                if (summary) {
+                    summary.setAttribute("aria-label", `Действия колонки ${column.name}`);
+                }
+                const toggle = menu.querySelector("[data-column-toggle-completed]");
+                if (toggle) {
+                    const label = column.is_completed
+                        ? "Снять завершение"
+                        : "Сделать завершающей";
+                    if (toggle.textContent.trim() !== label) {
+                        toggle.textContent = label;
+                    }
+                }
+                for (const moveButton of menu.querySelectorAll("[data-column-move]")) {
+                    const delta = Number.parseInt(moveButton.dataset.columnMove || "0", 10);
+                    moveButton.disabled =
+                        delta < 0 ? index === 0 : index === totalColumns - 1;
+                }
+            }
+        }
+    };
+
+    const syncColumnControls = (columnEl, column) => {
+        const tasksContainer = columnEl.querySelector("[data-column-tasks]");
+        if (!tasksContainer) {
+            return;
+        }
+        const canCreate = canCreateTask();
+        let emptyState = tasksContainer.querySelector("[data-column-empty]");
+        if (!emptyState) {
+            emptyState = createColumnEmpty();
+            tasksContainer.append(emptyState);
+        }
+        const existingEmptyAdd = emptyState.querySelector(".empty-add-task");
+        if (canCreate && !existingEmptyAdd) {
+            const emptyAdd = createElement("button", "empty-add-task", "+ Создать первую задачу");
+            emptyAdd.type = "button";
+            emptyAdd.dataset.openCreateTask = "";
+            emptyAdd.dataset.columnId = column.id;
+            emptyState.append(emptyAdd);
+        } else if (!canCreate && existingEmptyAdd) {
+            existingEmptyAdd.remove();
+        } else if (existingEmptyAdd) {
+            existingEmptyAdd.dataset.columnId = column.id;
+        }
+        let addButton = columnEl.querySelector(".column-add-task");
+        if (canCreate && !addButton) {
+            addButton = createColumnAddButton();
+            columnEl.append(addButton);
+        } else if (!canCreate && addButton) {
+            addButton.remove();
+        }
+        if (addButton) {
+            addButton.dataset.columnId = column.id;
+            addButton.hidden = column.tasks.length === 0;
+        }
+        if (emptyState) {
+            emptyState.hidden = column.tasks.length > 0;
+        }
+        columnEl.__canCreate = canCreate;
+    };
+
+    const syncColumnElement = (columnEl, column, index, totalColumns, todayIso, forceRefresh) => {
+        columnEl.dataset.position = String(column.position);
+        columnEl.dataset.isCompleted = column.is_completed ? "true" : "false";
+        columnEl.classList.toggle("is-completed-column", Boolean(column.is_completed));
+        columnEl.classList.toggle("is-pending", state.pendingColumnIds.has(column.id));
+        syncColumnHeader(columnEl, column, index, totalColumns);
+        syncColumnControls(columnEl, column);
+
+        const tasksContainer = columnEl.querySelector("[data-column-tasks]");
+        if (!tasksContainer) {
+            return;
+        }
+        const desiredCards = [];
+        for (const task of column.tasks) {
+            let card = cardElements.get(task.id);
+            if (!card) {
+                card = createTaskCard(task);
+                cardElements.set(task.id, card);
+            } else {
+                updateTaskCard(card, task, todayIso, forceRefresh);
+            }
+            desiredCards.push(card);
+        }
+        const existingCards = Array.from(tasksContainer.querySelectorAll(":scope > .task-card"));
+        let nextExisting = existingCards[0] || null;
+        const emptyState = tasksContainer.querySelector("[data-column-empty]");
+        for (const card of desiredCards) {
+            if (card === nextExisting) {
+                nextExisting = nextExisting.nextElementSibling;
+                while (nextExisting && !nextExisting.classList.contains("task-card")) {
+                    nextExisting = nextExisting.nextElementSibling;
+                }
+            } else if (nextExisting) {
+                tasksContainer.insertBefore(card, nextExisting);
+            } else if (emptyState) {
+                tasksContainer.insertBefore(card, emptyState);
+            } else {
+                tasksContainer.append(card);
+            }
+        }
+        if (emptyState && tasksContainer.lastElementChild !== emptyState) {
+            tasksContainer.append(emptyState);
+        }
     };
 
     const applyFilters = () => {
@@ -426,19 +693,13 @@ export function initProjectBoard() {
             return;
         }
         const active = filters.isActive();
-        const todayIso = localTodayIso();
+        const todayIso = state.today || localTodayIso();
         let totalCount = 0;
         let visibleCount = 0;
         for (const column of state.columns) {
-            const columnEl = boardEl.querySelector(
-                `.board-column[data-column-id="${CSS.escape(column.id)}"]`,
-            );
+            const columnEl = columnElements.get(column.id);
             if (!columnEl) {
                 continue;
-            }
-            const cardById = new Map();
-            for (const card of columnEl.querySelectorAll(".task-card")) {
-                cardById.set(card.dataset.taskId, card);
             }
             let columnVisible = 0;
             for (const task of column.tasks) {
@@ -448,7 +709,7 @@ export function initProjectBoard() {
                     visibleCount += 1;
                     columnVisible += 1;
                 }
-                const card = cardById.get(task.id);
+                const card = cardElements.get(task.id);
                 if (card) {
                     card.classList.toggle("is-filtered", !visible);
                 }
@@ -468,10 +729,10 @@ export function initProjectBoard() {
                         emptyText.textContent = "Задач нет";
                     }
                     if (emptyAdd) {
-                        emptyAdd.hidden = false;
+                        emptyAdd.hidden = !canCreateTask();
                     }
                     emptyElement.hidden = false;
-                } else if (columnVisible === 0) {
+                } else if (active && columnVisible === 0) {
                     if (emptyText) {
                         emptyText.textContent = "Нет задач по фильтрам";
                     }
@@ -504,38 +765,184 @@ export function initProjectBoard() {
         }
     };
 
-    const renderBoard = () => {
-        boardEl.replaceChildren(...state.columns.map(createColumnElement));
+    const updateWorkspaceDataset = () => {
         if (workspace instanceof HTMLElement) {
-            workspace.dataset.boardVersion = String(state.boardVersion);
+            workspace.dataset.boardVersion = String(state.syncedVersion);
         }
+    };
+
+    const updateProjectChrome = () => {
+        if (workspace instanceof HTMLElement) {
+            const title = workspace.querySelector("[data-project-title]");
+            if (title) {
+                if (title.textContent !== state.projectName) {
+                    title.textContent = state.projectName;
+                }
+                title.title = state.projectName;
+            }
+            const visibilityIcon = workspace.querySelector("[data-project-visibility]");
+            if (visibilityIcon) {
+                const privateProject = state.projectVisibility === "private";
+                const label = privateProject ? "Закрытый проект" : "Открытый проект";
+                visibilityIcon.setAttribute("aria-label", label);
+                visibilityIcon.title = privateProject
+                    ? "Закрытый проект — доступен владельцу и участникам проекта"
+                    : "Открытый проект — доступен участникам компании с правом просмотра проектов";
+            }
+        }
+        const createButton = workspace?.querySelector(".project-bar-actions [data-open-create-task]");
+        if (createButton instanceof HTMLElement) {
+            createButton.hidden = !canCreateTask();
+        }
+        for (const button of workspace?.querySelectorAll("[data-open-column-create]") || []) {
+            if (button instanceof HTMLElement) {
+                button.hidden = !canManageColumns();
+            }
+        }
+        for (const button of workspace?.querySelectorAll("[data-open-archive]") || []) {
+            if (button instanceof HTMLElement) {
+                button.hidden = !state.permissions.viewTasks;
+            }
+        }
+        const settingsItems = workspace?.querySelectorAll("[data-open-project-settings]") || [];
+        for (const item of settingsItems) {
+            if (item instanceof HTMLElement) {
+                item.hidden = !state.permissions.editProject;
+                const label = state.projectArchived ? "Восстановление проекта" : "Настройки проекта";
+                if (item.classList.contains("menu-item") && item.textContent.trim() !== label) {
+                    item.textContent = label;
+                }
+            }
+        }
+        const deleteItems = workspace?.querySelectorAll(".project-menu [data-focus-danger]") || [];
+        for (const item of deleteItems) {
+            if (item instanceof HTMLElement) {
+                item.hidden = !state.permissions.deleteProject;
+            }
+        }
+        const memberItems = workspace?.querySelectorAll("[data-open-project-members]") || [];
+        for (const item of memberItems) {
+            if (item instanceof HTMLElement) {
+                item.hidden = state.projectVisibility !== "private";
+            }
+        }
+        let banner = workspace?.querySelector("[data-archive-banner]");
+        if (state.projectArchived) {
+            if (!banner && workspace instanceof HTMLElement) {
+                banner = createElement("div", "alert alert-info archive-banner");
+                banner.dataset.archiveBanner = "";
+                banner.setAttribute("role", "status");
+                banner.textContent =
+                    "Проект в архиве: задачи и структура доски доступны только для чтения.";
+                const anchor = workspace.querySelector("[data-sync-status]");
+                if (anchor) {
+                    anchor.after(banner);
+                } else {
+                    workspace.querySelector(".project-bar")?.after(banner);
+                }
+            }
+        } else if (banner) {
+            banner.remove();
+        }
+    };
+
+    const reconcileBoard = ({ permissionsChanged = false, forceCardRefresh = false } = {}) => {
+        const todayIso = state.today || localTodayIso();
+        const desiredColumnIds = new Set(state.columns.map((column) => column.id));
+        const desiredTaskIds = new Set();
+        for (const column of state.columns) {
+            for (const task of column.tasks) {
+                desiredTaskIds.add(task.id);
+            }
+        }
+        const existingColumns = Array.from(boardEl.querySelectorAll(":scope > .board-column"));
+        let nextExistingColumn = existingColumns[0] || null;
+        state.columns.forEach((column, index) => {
+            let columnEl = columnElements.get(column.id);
+            if (!columnEl) {
+                columnEl = createColumnElement(column, index, state.columns.length);
+                columnElements.set(column.id, columnEl);
+            }
+            syncColumnElement(
+                columnEl,
+                column,
+                index,
+                state.columns.length,
+                todayIso,
+                forceCardRefresh || permissionsChanged,
+            );
+            if (columnEl === nextExistingColumn) {
+                nextExistingColumn = nextExistingColumn.nextElementSibling;
+            } else {
+                boardEl.insertBefore(columnEl, nextExistingColumn);
+            }
+        });
+        for (const columnEl of existingColumns) {
+            if (!columnEl.isConnected || !desiredColumnIds.has(columnEl.dataset.columnId)) {
+                columnEl.remove();
+            }
+        }
+        for (const [columnId, columnEl] of columnElements) {
+            if (!desiredColumnIds.has(columnId) || !columnEl.isConnected) {
+                columnEl.remove();
+                columnElements.delete(columnId);
+            }
+        }
+        for (const [taskId, card] of cardElements) {
+            if (!desiredTaskIds.has(taskId)) {
+                card.remove();
+                cardElements.delete(taskId);
+            }
+        }
+        updateWorkspaceDataset();
+        updateProjectChrome();
         applyFilters();
     };
 
-    let boardReloadController = null;
+    const renderBoard = () => {
+        reconcileBoard();
+    };
 
-    const reloadBoard = async () => {
-        if (boardReloadController) {
-            boardReloadController.abort();
-        }
-        const controller = new AbortController();
-        boardReloadController = controller;
-        try {
-            const response = await apiRequest(
-                `/api/v1/projects/${encodeURIComponent(state.projectId)}/board`,
-                { signal: controller.signal },
+    const initializeBoardDom = () => {
+        for (const column of state.columns) {
+            const columnEl = boardEl.querySelector(
+                `.board-column[data-column-id="${CSS.escape(column.id)}"]`,
             );
-            if (boardReloadController !== controller) {
-                return;
+            if (columnEl) {
+                columnEl.__manageColumns = canManageColumns();
+                columnEl.__canCreate = canCreateTask();
+                columnElements.set(column.id, columnEl);
             }
-            state.boardId = response.id;
-            state.boardVersion = response.version;
-            state.columns = (response.columns || []).map((column) => ({
-                id: column.id,
-                name: column.name,
-                position: column.position,
-                is_completed: column.is_completed,
-                tasks: (column.tasks || []).map((task) => ({
+            for (const task of column.tasks) {
+                const card = columnEl?.querySelector(
+                    `.task-card[data-task-id="${CSS.escape(task.id)}"]`,
+                );
+                if (card) {
+                    card.__taskSnapshot = snapshotCardState(task);
+                    cardElements.set(task.id, card);
+                }
+            }
+        }
+        updateWorkspaceDataset();
+        updateProjectChrome();
+    };
+
+    const normalizeBoardColumns = (response) => {
+        const previousTasks = new Map();
+        for (const column of state.columns) {
+            for (const task of column.tasks) {
+                previousTasks.set(task.id, task);
+            }
+        }
+        const columns = (response.columns || []).map((column) => ({
+            id: column.id,
+            name: column.name,
+            position: column.position,
+            is_completed: Boolean(column.is_completed),
+            tasks: (column.tasks || []).map((task) => {
+                const previous = previousTasks.get(task.id);
+                return {
+                    ...(previous || {}),
                     id: task.id,
                     column_id: task.column_id,
                     title: task.title,
@@ -547,39 +954,599 @@ export function initProjectBoard() {
                     version: task.version,
                     completed_at: task.completed_at || null,
                     archived_at: null,
-                })),
-            }));
-            renderBoard();
-        } catch (error) {
-            if (error && error.name === "AbortError") {
-                return;
+                };
+            }),
+        }));
+        columns.sort(compareByPosition);
+        for (const column of columns) {
+            column.tasks.sort(compareByPosition);
+        }
+        return columns;
+    };
+
+    const permissionsEqual = (left, right) => {
+        const keys = new Set([...Object.keys(left || {}), ...Object.keys(right || {})]);
+        for (const key of keys) {
+            if (Boolean(left?.[key]) !== Boolean(right?.[key])) {
+                return false;
             }
-            throw error;
-        } finally {
-            if (boardReloadController === controller) {
-                boardReloadController = null;
-            }
+        }
+        return true;
+    };
+
+    const notifyBoardSnapshot = ({ changedTaskIds, removedTaskIds, permissionsChanged }) => {
+        if (taskUI && typeof taskUI.handleBoardSync === "function") {
+            taskUI.handleBoardSync({ changedTaskIds, removedTaskIds, permissionsChanged });
         }
     };
 
-    const reloadBoardSafe = async () => {
-        try {
-            await reloadBoard();
-            return true;
-        } catch (error) {
-            if (error instanceof ApiError && error.status === 401) {
-                redirectToLogin();
-                return false;
+    const applyBoardSnapshot = (response) => {
+        const oldTasks = new Map();
+        for (const column of state.columns) {
+            for (const task of column.tasks) {
+                oldTasks.set(task.id, {
+                    ...task,
+                });
             }
+        }
+        const oldPermissions = { ...state.permissions };
+        const oldProjectArchived = state.projectArchived;
+        const oldVisibility = state.projectVisibility;
+        const newColumns = normalizeBoardColumns(response);
+        const newTasks = new Map();
+        for (const column of newColumns) {
+            for (const task of column.tasks) {
+                newTasks.set(task.id, task);
+            }
+        }
+        const changedTaskIds = new Set();
+        for (const [taskId, task] of newTasks) {
+            const previous = oldTasks.get(taskId);
+            if (!previous) {
+                changedTaskIds.add(taskId);
+                continue;
+            }
+            if (
+                previous.title !== task.title ||
+                previous.priority !== task.priority ||
+                previous.due_date !== task.due_date ||
+                previous.assignee_member_id !== task.assignee_member_id ||
+                previous.assignee_label !== task.assignee_label ||
+                previous.column_id !== task.column_id ||
+                previous.position !== task.position ||
+                previous.version !== task.version ||
+                previous.completed_at !== task.completed_at
+            ) {
+                changedTaskIds.add(taskId);
+            }
+        }
+        const removedTaskIds = new Set();
+        for (const taskId of oldTasks.keys()) {
+            if (!newTasks.has(taskId)) {
+                removedTaskIds.add(taskId);
+            }
+        }
+        const newPermissions = { ...(response.permissions || state.permissions) };
+        const permissionsChanged = !permissionsEqual(oldPermissions, newPermissions);
+        state.columns = newColumns;
+        state.boardId = response.id;
+        state.projectName = response.project_name || state.projectName;
+        state.projectVisibility = response.project_visibility || state.projectVisibility;
+        state.projectArchived = Boolean(response.project_archived);
+        state.today = response.today || state.today;
+        state.permissions = newPermissions;
+        state.syncedVersion = Number(response.version);
+        state.boardVersion = state.syncedVersion;
+        const projectMetaChanged =
+            oldProjectArchived !== state.projectArchived || oldVisibility !== state.projectVisibility;
+        reconcileBoard({
+            permissionsChanged: permissionsChanged || projectMetaChanged,
+            forceCardRefresh: permissionsChanged || projectMetaChanged,
+        });
+        notifyBoardSnapshot({
+            changedTaskIds,
+            removedTaskIds,
+            permissionsChanged,
+        });
+    };
+
+    initializeBoardDom();
+
+    let boardSyncController = null;
+    let boardSyncInFlight = null;
+    let boardSyncTimer = null;
+    let syncRetryTimer = null;
+    let syncRetryDelay = 1000;
+    let pendingLatestBoardVersion = null;
+    const forcedSyncReasons = new Set();
+    let stoppedForAccess = false;
+    let statusAutoHideTimer = null;
+    let fallbackSyncTimer = null;
+
+    const setSyncStatus = (message, kind = "", autoHide = 0) => {
+        const element = workspace?.querySelector("[data-sync-status]");
+        if (!(element instanceof HTMLElement)) {
+            return;
+        }
+        if (statusAutoHideTimer) {
+            window.clearTimeout(statusAutoHideTimer);
+            statusAutoHideTimer = null;
+        }
+        element.classList.remove("is-restored", "is-offline");
+        if (!message) {
+            element.hidden = true;
+            element.textContent = "";
+            return;
+        }
+        element.hidden = false;
+        element.textContent = message;
+        if (kind === "restored") {
+            element.classList.add("is-restored");
+        } else if (kind === "offline") {
+            element.classList.add("is-offline");
+        }
+        if (autoHide > 0) {
+            statusAutoHideTimer = window.setTimeout(() => {
+                statusAutoHideTimer = null;
+                if (element.isConnected) {
+                    element.hidden = true;
+                    element.textContent = "";
+                }
+            }, autoHide);
+        }
+    };
+
+    const stopFallbackSync = () => {
+        if (fallbackSyncTimer) {
+            window.clearTimeout(fallbackSyncTimer);
+            fallbackSyncTimer = null;
+        }
+    };
+
+    const ensureFallbackSync = () => {
+        if (fallbackSyncTimer || stoppedForAccess) {
+            return;
+        }
+        fallbackSyncTimer = window.setTimeout(() => {
+            fallbackSyncTimer = null;
+            if (stoppedForAccess) {
+                return;
+            }
+            if (!document.hidden && realtimeHandle && !realtimeHandle.isConnected()) {
+                requestBoardSync({ reason: "fallback" });
+            }
+            ensureFallbackSync();
+        }, 30000);
+    };
+
+    const handleAccessLost = ({ auth = false } = {}) => {
+        if (stoppedForAccess) {
+            return;
+        }
+        stoppedForAccess = true;
+        if (boardSyncTimer) {
+            window.clearTimeout(boardSyncTimer);
+            boardSyncTimer = null;
+        }
+        if (syncRetryTimer) {
+            window.clearTimeout(syncRetryTimer);
+            syncRetryTimer = null;
+        }
+        stopFallbackSync();
+        if (boardSyncInFlight) {
+            boardSyncInFlight.controller.abort();
+            boardSyncInFlight = null;
+        }
+        if (realtimeHandle) {
+            realtimeHandle.stop({ reason: "access_lost" });
+        }
+        if (taskUI && typeof taskUI.handleAccessLoss === "function") {
+            taskUI.handleAccessLoss({ auth });
+        }
+        for (const dialog of document.querySelectorAll("dialog[open]")) {
+            if (dialog instanceof HTMLDialogElement && dialog.open) {
+                dialog.close();
+            }
+        }
+        setSyncStatus("");
+        if (auth) {
+            redirectToLogin();
+            return;
+        }
+        for (const element of workspace?.querySelectorAll(
+            ".board-toolbar, .filters-backdrop, [data-filter-status], .project-bar-actions",
+        ) || []) {
+            if (element instanceof HTMLElement) {
+                element.hidden = true;
+            }
+        }
+        const title = workspace?.querySelector("[data-project-title]");
+        if (title) {
+            title.textContent = "Доступ к проекту закрыт";
+            title.title = "Доступ к проекту закрыт";
+        }
+        const visibility = workspace?.querySelector("[data-project-visibility]");
+        if (visibility instanceof HTMLElement) {
+            visibility.hidden = true;
+        }
+        const projectLinkSelector = `a[href="/projects/${CSS.escape(state.projectId)}"]`;
+        for (const link of document.querySelectorAll(projectLinkSelector)) {
+            if (link instanceof HTMLElement) {
+                const listItem = link.closest("li");
+                if (listItem instanceof HTMLElement && listItem.closest(".sidebar-nav")) {
+                    listItem.remove();
+                } else {
+                    link.hidden = true;
+                }
+            }
+        }
+        cardElements.clear();
+        columnElements.clear();
+        state.columns = [];
+        state.members = [];
+        const boardScroll = workspace?.querySelector(".board-scroll");
+        if (boardScroll instanceof HTMLElement) {
+            const message = createElement(
+                "div",
+                "alert alert-warning board-access-lost",
+                "Доступ к проекту закрыт. Автоматическое обновление остановлено.",
+            );
+            message.setAttribute("role", "alert");
+            const link = createElement("a", "", "Вернуться в личный кабинет");
+            link.href = "/dashboard";
+            message.append(document.createTextNode(" "), link);
+            boardScroll.replaceChildren(message);
+        }
+        showToast("Доступ к проекту закрыт.", { type: "error", duration: 6000 });
+    };
+
+    const handleBoardRequestError = (error, { background = false, fallbackToast = false } = {}) => {
+        if (error && error.name === "AbortError") {
+            return false;
+        }
+        if (error instanceof ApiError && error.status === 401) {
+            handleAccessLost({ auth: true });
+            return false;
+        }
+        if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+            handleAccessLost({ auth: false });
+            return false;
+        }
+        if (background) {
+            setSyncStatus("Не удалось обновить данные. Повторяем соединение…", "offline");
+        } else if (fallbackToast) {
             showToast(
                 error instanceof Error
                     ? error.message
                     : "Не удалось обновить доску. Обновите страницу.",
                 { type: "error", duration: 6000 },
             );
+        }
+        return true;
+    };
+
+    const fetchAndApplyBoardSnapshot = async () => {
+        const controller = new AbortController();
+        boardSyncController = controller;
+        const promise = (async () => {
+            const response = await apiRequest(
+                `/api/v1/projects/${encodeURIComponent(state.projectId)}/board`,
+                { signal: controller.signal },
+            );
+            if (stoppedForAccess) {
+                return null;
+            }
+            if (Number(response.version) >= state.syncedVersion) {
+                applyBoardSnapshot(response);
+            }
+            return response;
+        })();
+        boardSyncInFlight = { controller, promise };
+        try {
+            return await promise;
+        } finally {
+            if (boardSyncInFlight && boardSyncInFlight.controller === controller) {
+                boardSyncInFlight = null;
+            }
+            if (boardSyncController === controller) {
+                boardSyncController = null;
+            }
+        }
+    };
+
+    const needsBoardSync = () => {
+        if (stoppedForAccess) {
+            return false;
+        }
+        if (forcedSyncReasons.size > 0) {
+            return true;
+        }
+        return (
+            pendingLatestBoardVersion !== null &&
+            pendingLatestBoardVersion > state.syncedVersion
+        );
+    };
+
+    const scheduleSyncRetry = () => {
+        if (stoppedForAccess || syncRetryTimer) {
+            return;
+        }
+        const delay = syncRetryDelay;
+        syncRetryDelay = Math.min(syncRetryDelay * 2, 30000);
+        syncRetryTimer = window.setTimeout(() => {
+            syncRetryTimer = null;
+            scheduleBoardSync();
+        }, delay);
+    };
+
+    const runBackgroundSync = async () => {
+        if (stoppedForAccess || boardSyncInFlight || isBoardBusy() || !needsBoardSync()) {
+            return;
+        }
+        const versionBefore = pendingLatestBoardVersion;
+        const reasonsBefore = Array.from(forcedSyncReasons);
+        forcedSyncReasons.clear();
+        pendingLatestBoardVersion = null;
+        try {
+            const response = await fetchAndApplyBoardSnapshot();
+            if (!response) {
+                return;
+            }
+            syncRetryDelay = 1000;
+            if (
+                pendingLatestBoardVersion !== null &&
+                pendingLatestBoardVersion <= state.syncedVersion
+            ) {
+                pendingLatestBoardVersion = null;
+            }
+            if (awaitReconnectSync) {
+                awaitReconnectSync = false;
+                setSyncStatus("Данные обновлены.", "restored", 2500);
+            }
+            if (realtimeHandle && !realtimeHandle.isConnected()) {
+                ensureFallbackSync();
+            }
+            scheduleBoardSync();
+        } catch (error) {
+            if (versionBefore !== null) {
+                pendingLatestBoardVersion = Math.max(
+                    pendingLatestBoardVersion ?? 0,
+                    versionBefore,
+                );
+            }
+            for (const reason of reasonsBefore) {
+                forcedSyncReasons.add(reason);
+            }
+            const retryable = handleBoardRequestError(error, { background: true });
+            if (retryable && !stoppedForAccess) {
+                scheduleSyncRetry();
+            }
+        }
+    };
+
+    const scheduleBoardSync = () => {
+        if (stoppedForAccess || boardSyncInFlight || boardSyncTimer) {
+            return;
+        }
+        if (isBoardBusy() || !needsBoardSync()) {
+            return;
+        }
+        boardSyncTimer = window.setTimeout(() => {
+            boardSyncTimer = null;
+            void runBackgroundSync();
+        }, 0);
+    };
+
+    const requestBoardSync = ({ version = null, reason = null } = {}) => {
+        if (stoppedForAccess) {
+            return;
+        }
+        if (version !== null && Number.isFinite(Number(version))) {
+            const numeric = Number(version);
+            if (numeric > state.syncedVersion) {
+                pendingLatestBoardVersion = Math.max(
+                    pendingLatestBoardVersion ?? 0,
+                    numeric,
+                );
+            } else if (reason === null) {
+                scheduleBoardSync();
+                return;
+            }
+        }
+        if (reason) {
+            forcedSyncReasons.add(reason);
+        }
+        scheduleBoardSync();
+    };
+
+    const afterBoardInteraction = () => {
+        if (stoppedForAccess) {
+            return;
+        }
+        if (
+            pendingLatestBoardVersion !== null &&
+            pendingLatestBoardVersion <= state.syncedVersion
+        ) {
+            pendingLatestBoardVersion = null;
+        }
+        scheduleBoardSync();
+    };
+
+    const beginBoardMutation = () => {
+        state.inFlightMutations += 1;
+    };
+
+    const endBoardMutation = () => {
+        state.inFlightMutations = Math.max(0, state.inFlightMutations - 1);
+        afterBoardInteraction();
+    };
+
+    const markOwnBoardVersion = (version) => {
+        const next = Number(version);
+        if (!Number.isFinite(next)) {
+            return;
+        }
+        if (next === state.syncedVersion) {
+            state.boardVersion = state.syncedVersion;
+            updateWorkspaceDataset();
+            afterBoardInteraction();
+            return;
+        }
+        if (next === state.syncedVersion + 1) {
+            state.syncedVersion = next;
+            state.boardVersion = next;
+            if (
+                pendingLatestBoardVersion !== null &&
+                pendingLatestBoardVersion <= next
+            ) {
+                pendingLatestBoardVersion = null;
+            }
+            updateWorkspaceDataset();
+            afterBoardInteraction();
+            return;
+        }
+        if (next > state.syncedVersion) {
+            pendingLatestBoardVersion = Math.max(pendingLatestBoardVersion ?? 0, next);
+            forcedSyncReasons.add("own_version_gap");
+            scheduleBoardSync();
+        }
+    };
+
+    const reloadBoardSafe = async () => {
+        if (stoppedForAccess) {
+            return false;
+        }
+        try {
+            if (boardSyncTimer) {
+                window.clearTimeout(boardSyncTimer);
+                boardSyncTimer = null;
+            }
+            if (syncRetryTimer) {
+                window.clearTimeout(syncRetryTimer);
+                syncRetryTimer = null;
+            }
+            if (boardSyncInFlight) {
+                const previous = boardSyncInFlight;
+                previous.controller.abort();
+                try {
+                    await previous.promise;
+                } catch {
+                    // The aborted request is superseded by the explicit reload.
+                }
+            }
+            forcedSyncReasons.clear();
+            if (
+                pendingLatestBoardVersion !== null &&
+                pendingLatestBoardVersion <= state.syncedVersion
+            ) {
+                pendingLatestBoardVersion = null;
+            }
+            const response = await fetchAndApplyBoardSnapshot();
+            if (!response) {
+                return false;
+            }
+            syncRetryDelay = 1000;
+            if (
+                pendingLatestBoardVersion !== null &&
+                pendingLatestBoardVersion <= state.syncedVersion
+            ) {
+                pendingLatestBoardVersion = null;
+            }
+            scheduleBoardSync();
+            return true;
+        } catch (error) {
+            const retryable = handleBoardRequestError(error, {
+                background: false,
+                fallbackToast: true,
+            });
+            if (retryable && !stoppedForAccess) {
+                scheduleSyncRetry();
+            }
             return false;
         }
     };
+
+    let boardSyncStarted = false;
+    let awaitReconnectSync = false;
+    const startRealtime = () => {
+        if (boardSyncStarted || stoppedForAccess) {
+            return;
+        }
+        boardSyncStarted = true;
+        realtimeHandle = initBoardRealtime({
+            projectId: state.projectId,
+            onOpen: ({ reconnected }) => {
+                if (reconnected) {
+                    awaitReconnectSync = true;
+                    setSyncStatus("Восстанавливаем соединение…", "");
+                }
+                requestBoardSync({ reason: reconnected ? "reconnected" : "connected" });
+                stopFallbackSync();
+            },
+            onMessage: (message) => {
+                if (!message || typeof message !== "object" || stoppedForAccess) {
+                    return;
+                }
+                if (message.type === "board.changed") {
+                    if (message.board_id !== state.boardId) {
+                        return;
+                    }
+                    const version = Number(message.board_version);
+                    if (Number.isFinite(version)) {
+                        if (version > state.syncedVersion) {
+                            requestBoardSync({ version });
+                        } else {
+                            scheduleBoardSync();
+                        }
+                    }
+                    return;
+                }
+                if (message.type === "sync.required") {
+                    requestBoardSync({ reason: message.reason || "sync" });
+                    return;
+                }
+                if (message.type === "access.revoked") {
+                    if (message.reason === "session_expired" || message.reason === "session_invalid") {
+                        handleAccessLost({ auth: true });
+                    } else {
+                        handleAccessLost({ auth: false });
+                    }
+                }
+            },
+            onClose: ({ code, reconnecting, willRetry }) => {
+                if (stoppedForAccess) {
+                    return;
+                }
+                if (code === 4001) {
+                    handleAccessLost({ auth: true });
+                    return;
+                }
+                if (code === 4003 || code === 4004) {
+                    handleAccessLost({ auth: false });
+                    return;
+                }
+                if (code === 1008) {
+                    handleAccessLost({ auth: false });
+                    return;
+                }
+                if (reconnecting) {
+                    if (willRetry) {
+                        setSyncStatus("Связь с сервером потеряна. Восстанавливаем соединение…", "offline");
+                    } else {
+                        setSyncStatus("Автообновление временно недоступно. Данные можно обновить вручную.", "offline");
+                    }
+                    ensureFallbackSync();
+                }
+            },
+            onResume: () => {
+                if (!stoppedForAccess) {
+                    requestBoardSync({ reason: "resume" });
+                }
+            },
+            onAuthLost: () => handleAccessLost({ auth: true }),
+        });
+    };
+
 
     const applyMoveResponse = (taskId, response) => {
         const affected = Array.isArray(response.affected_tasks) ? response.affected_tasks : [];
@@ -663,19 +1630,20 @@ export function initProjectBoard() {
                     },
                 },
             );
-            state.boardVersion = response.board_version;
             applyMoveResponse(taskId, response);
             state.busy = false;
             state.pendingTaskIds.delete(taskId);
             renderBoard();
+            markOwnBoardVersion(response.board_version);
             showToast("Задача перемещена.", { type: "success", duration: 2500 });
         } catch (error) {
             state.busy = false;
             state.pendingTaskIds.delete(taskId);
             state.columns = snapshot;
             renderBoard();
+            afterBoardInteraction();
             if (error instanceof ApiError && error.status === 401) {
-                redirectToLogin();
+                handleAccessLost({ auth: true });
                 return;
             }
             if (error instanceof ApiError && error.status === 409) {
@@ -749,22 +1717,25 @@ export function initProjectBoard() {
                     },
                 },
             );
-            state.boardVersion = response.board_version;
             applyMoveResponse(currentTask.id, response);
             state.busy = false;
             state.pendingTaskIds.delete(currentTask.id);
             renderBoard();
+            markOwnBoardVersion(response.board_version);
             return response;
         } catch (error) {
             state.busy = false;
             state.pendingTaskIds.delete(currentTask.id);
             renderBoard();
+            afterBoardInteraction();
             if (error instanceof ApiError && error.status === 401) {
-                redirectToLogin();
+                handleAccessLost({ auth: true });
             } else if (
                 error instanceof ApiError &&
                 (error.status === 409 || error.status === 404 || error.status === 422)
             ) {
+                await reloadBoardSafe();
+            } else if (error instanceof ApiError && error.status === 403) {
                 await reloadBoardSafe();
             }
             throw error;
@@ -773,7 +1744,7 @@ export function initProjectBoard() {
 
     const handleColumnError = async (error, fallbackMessage) => {
         if (error instanceof ApiError && error.status === 401) {
-            redirectToLogin();
+            handleAccessLost({ auth: true });
             return;
         }
         if (error instanceof ApiError && error.status === 409) {
@@ -834,7 +1805,6 @@ export function initProjectBoard() {
                     },
                 },
             );
-            state.boardVersion = response.board_version;
             const updated = findColumn(columnId);
             if (updated) {
                 updated.name = response.name;
@@ -844,12 +1814,14 @@ export function initProjectBoard() {
             state.busy = false;
             state.pendingColumnIds.delete(columnId);
             renderBoard();
+            markOwnBoardVersion(response.board_version);
             showToast("Колонка перемещена.", { type: "success", duration: 2500 });
         } catch (error) {
             state.busy = false;
             state.pendingColumnIds.delete(columnId);
             state.columns = snapshot;
             renderBoard();
+            afterBoardInteraction();
             await handleColumnError(error, "Не удалось переместить колонку.");
         }
     };
@@ -877,7 +1849,6 @@ export function initProjectBoard() {
                     },
                 },
             );
-            state.boardVersion = response.board_version;
             state.busy = false;
             state.pendingColumnIds.delete(column.id);
             const ok = await reloadBoardSafe();
@@ -893,6 +1864,7 @@ export function initProjectBoard() {
             state.busy = false;
             state.pendingColumnIds.delete(column.id);
             renderBoard();
+            afterBoardInteraction();
             await handleColumnError(error, "Не удалось изменить завершение колонки.");
         }
     };
@@ -938,6 +1910,7 @@ export function initProjectBoard() {
             state.busy = false;
             state.pendingColumnIds.delete(column.id);
             renderBoard();
+            afterBoardInteraction();
             await handleColumnError(error, "Не удалось удалить колонку.");
         }
     };
@@ -983,8 +1956,9 @@ export function initProjectBoard() {
             state.busy = false;
             state.pendingTaskIds.delete(task.id);
             renderBoard();
+            afterBoardInteraction();
             if (error instanceof ApiError && error.status === 401) {
-                redirectToLogin();
+                handleAccessLost({ auth: true });
                 return;
             }
             if (error instanceof ApiError && error.status === 409) {
@@ -1123,6 +2097,7 @@ export function initProjectBoard() {
             }
             setInlineError(columnCreateError, "");
             try {
+                state.inFlightMutations += 1;
                 const response = await apiRequest(
                     `/api/v1/boards/${encodeURIComponent(state.boardId)}/columns`,
                     {
@@ -1137,7 +2112,7 @@ export function initProjectBoard() {
                         },
                     },
                 );
-                state.boardVersion = response.board_version;
+                state.inFlightMutations = Math.max(0, state.inFlightMutations - 1);
                 state.columns.push({
                     id: response.id,
                     name: response.name,
@@ -1145,19 +2120,22 @@ export function initProjectBoard() {
                     is_completed: response.is_completed,
                     tasks: [],
                 });
-                state.columns.sort((a, b) => a.position - b.position);
+                state.columns.sort(compareByPosition);
                 columnCreateBusy = false;
                 columnCreateDirty = false;
                 closeColumnCreateNow();
                 renderBoard();
+                markOwnBoardVersion(response.board_version);
                 showToast("Колонка создана.", { type: "success" });
             } catch (error) {
+                state.inFlightMutations = Math.max(0, state.inFlightMutations - 1);
+                afterBoardInteraction();
                 columnCreateBusy = false;
                 if (columnCreateSubmit) {
                     columnCreateSubmit.disabled = false;
                 }
                 if (error instanceof ApiError && error.status === 401) {
-                    redirectToLogin();
+                    handleAccessLost({ auth: true });
                     return;
                 }
                 setInlineError(
@@ -1275,6 +2253,7 @@ export function initProjectBoard() {
             setInlineError(columnRenameError, "");
             const columnId = renamingColumnId;
             try {
+                state.inFlightMutations += 1;
                 const response = await apiRequest(
                     `/api/v1/columns/${encodeURIComponent(columnId)}`,
                     {
@@ -1286,7 +2265,7 @@ export function initProjectBoard() {
                         },
                     },
                 );
-                state.boardVersion = response.board_version;
+                state.inFlightMutations = Math.max(0, state.inFlightMutations - 1);
                 const column = findColumn(columnId);
                 if (column) {
                     column.name = response.name;
@@ -1295,14 +2274,17 @@ export function initProjectBoard() {
                 columnRenameDirty = false;
                 closeColumnRenameNow();
                 renderBoard();
+                markOwnBoardVersion(response.board_version);
                 showToast("Колонка переименована.", { type: "success" });
             } catch (error) {
+                state.inFlightMutations = Math.max(0, state.inFlightMutations - 1);
+                afterBoardInteraction();
                 columnRenameBusy = false;
                 if (columnRenameSubmit) {
                     columnRenameSubmit.disabled = false;
                 }
                 if (error instanceof ApiError && error.status === 401) {
-                    redirectToLogin();
+                    handleAccessLost({ auth: true });
                     return;
                 }
                 setInlineError(
@@ -1328,6 +2310,12 @@ export function initProjectBoard() {
         renderBoard,
         reloadBoardSafe,
         moveTaskFromForm,
+        requestBoardSync,
+        markOwnBoardVersion,
+        afterBoardInteraction,
+        beginBoardMutation,
+        endBoardMutation,
+        handleAccessLost,
     };
     taskUI = initTaskUI(app);
 
@@ -1378,6 +2366,9 @@ export function initProjectBoard() {
         onCancel: () => {
             showToast("Перемещение отменено.", { type: "info", duration: 2500 });
         },
+        onDragEnd: () => {
+            afterBoardInteraction();
+        },
     });
 
     initColumnDragAndDrop({
@@ -1411,7 +2402,150 @@ export function initProjectBoard() {
         onCancel: () => {
             showToast("Перемещение колонки отменено.", { type: "info", duration: 2500 });
         },
+        onDragEnd: () => {
+            afterBoardInteraction();
+        },
     });
+
+    const sharedCardMenu = workspace?.querySelector("[data-shared-card-menu]") || null;
+    let sharedCardMenuTaskId = null;
+    let sharedCardMenuTrigger = null;
+
+    const closeSharedCardMenu = ({ restoreFocus = false } = {}) => {
+        if (!(sharedCardMenu instanceof HTMLElement)) {
+            return;
+        }
+        if (sharedCardMenu.hidden) {
+            return;
+        }
+        sharedCardMenu.hidden = true;
+        sharedCardMenu.style.left = "";
+        sharedCardMenu.style.top = "";
+        if (sharedCardMenuTrigger instanceof HTMLElement) {
+            sharedCardMenuTrigger.setAttribute("aria-expanded", "false");
+        }
+        const trigger = sharedCardMenuTrigger;
+        sharedCardMenuTaskId = null;
+        sharedCardMenuTrigger = null;
+        if (restoreFocus && trigger instanceof HTMLElement && trigger.isConnected) {
+            trigger.focus({ preventScroll: true });
+        }
+    };
+
+    const openSharedCardMenu = (taskId, trigger) => {
+        if (!(sharedCardMenu instanceof HTMLElement) || !(trigger instanceof HTMLElement)) {
+            return;
+        }
+        const task = findTask(taskId);
+        if (!task) {
+            return;
+        }
+        sharedCardMenuTaskId = taskId;
+        sharedCardMenuTrigger = trigger;
+        const actions = {
+            open: true,
+            edit: canEditTask(),
+            move: canDragTask(task),
+            assign: canAssignTask(),
+            archive: canEditTask(),
+        };
+        let anyVisible = false;
+        for (const button of sharedCardMenu.querySelectorAll("[data-shared-task-action]")) {
+            const action = button.dataset.sharedTaskAction;
+            const visible = Boolean(actions[action]);
+            button.hidden = !visible;
+            if (visible) {
+                anyVisible = true;
+            }
+        }
+        if (!anyVisible) {
+            return;
+        }
+        sharedCardMenu.hidden = false;
+        sharedCardMenu.style.position = "fixed";
+        sharedCardMenu.style.right = "auto";
+        sharedCardMenu.style.bottom = "auto";
+        sharedCardMenu.style.left = "0px";
+        sharedCardMenu.style.top = "0px";
+        const triggerRect = trigger.getBoundingClientRect();
+        const menuRect = sharedCardMenu.getBoundingClientRect();
+        const width = menuRect.width || 210;
+        const height = menuRect.height || 180;
+        const left = Math.max(8, Math.min(triggerRect.right - width, window.innerWidth - width - 8));
+        let top = triggerRect.bottom + 4;
+        if (top + height > window.innerHeight - 8) {
+            top = Math.max(8, triggerRect.top - height - 4);
+        }
+        sharedCardMenu.style.left = `${left}px`;
+        sharedCardMenu.style.top = `${top}px`;
+        trigger.setAttribute("aria-expanded", "true");
+        const firstVisible = Array.from(
+            sharedCardMenu.querySelectorAll("[data-shared-task-action]"),
+        ).find((button) => !button.hidden);
+        if (firstVisible instanceof HTMLElement) {
+            firstVisible.focus({ preventScroll: true });
+        }
+    };
+
+    if (sharedCardMenu instanceof HTMLElement) {
+        sharedCardMenu.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                closeSharedCardMenu({ restoreFocus: true });
+                return;
+            }
+            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
+                return;
+            }
+            const items = Array.from(
+                sharedCardMenu.querySelectorAll("[data-shared-task-action]"),
+            ).filter((button) => !button.hidden);
+            if (!items.length) {
+                return;
+            }
+            event.preventDefault();
+            const currentIndex = items.indexOf(document.activeElement);
+            const delta = event.key === "ArrowDown" ? 1 : -1;
+            const nextIndex = (currentIndex + delta + items.length) % items.length;
+            items[nextIndex].focus();
+        });
+    }
+    document.addEventListener(
+        "pointerdown",
+        (event) => {
+            if (!(sharedCardMenu instanceof HTMLElement) || sharedCardMenu.hidden) {
+                return;
+            }
+            const target = event.target instanceof Node ? event.target : null;
+            if (
+                target &&
+                (sharedCardMenu.contains(target) ||
+                    (sharedCardMenuTrigger instanceof HTMLElement &&
+                        sharedCardMenuTrigger.contains(target)))
+            ) {
+                return;
+            }
+            closeSharedCardMenu({ restoreFocus: false });
+        },
+        true,
+    );
+    document.addEventListener(
+        "keydown",
+        (event) => {
+            if (
+                event.key === "Escape" &&
+                sharedCardMenu instanceof HTMLElement &&
+                !sharedCardMenu.hidden &&
+                !document.querySelector("dialog[open]")
+            ) {
+                closeSharedCardMenu({ restoreFocus: true });
+            }
+        },
+        true,
+    );
+    window.addEventListener("scroll", () => closeSharedCardMenu(), true);
+    window.addEventListener("resize", () => closeSharedCardMenu());
 
     const closeMenusIn = (root) => {
         for (const menu of root.querySelectorAll("details.menu[open]")) {
@@ -1446,6 +2580,53 @@ export function initProjectBoard() {
             openColumnCreate(openColumnCreateButton);
             return;
         }
+        const menuToggle = target.closest("[data-card-menu-toggle]");
+        if (menuToggle && boardEl.contains(menuToggle)) {
+            event.preventDefault();
+            closeMenusIn(clickRoot);
+            const card = menuToggle.closest(".task-card");
+            if (!card) {
+                return;
+            }
+            const alreadyOpen =
+                sharedCardMenu instanceof HTMLElement &&
+                !sharedCardMenu.hidden &&
+                sharedCardMenuTaskId === card.dataset.taskId;
+            if (alreadyOpen) {
+                closeSharedCardMenu({ restoreFocus: true });
+            } else {
+                closeSharedCardMenu({ restoreFocus: false });
+                openSharedCardMenu(card.dataset.taskId, menuToggle);
+            }
+            return;
+        }
+        const sharedAction = target.closest("[data-shared-task-action]");
+        if (sharedAction && sharedCardMenu instanceof HTMLElement && sharedCardMenu.contains(sharedAction)) {
+            event.preventDefault();
+            const taskId = sharedCardMenuTaskId;
+            const trigger = sharedCardMenuTrigger;
+            const action = sharedAction.dataset.sharedTaskAction;
+            closeSharedCardMenu({ restoreFocus: false });
+            if (!taskId) {
+                return;
+            }
+            const card = boardEl.querySelector(
+                `.task-card[data-task-id="${CSS.escape(taskId)}"]`,
+            );
+            const cardTrigger = trigger || card?.querySelector(".task-card-title") || card;
+            if (action === "open") {
+                taskUI.openTaskDetail(taskId, cardTrigger);
+            } else if (action === "edit") {
+                taskUI.openTaskDetail(taskId, cardTrigger, { focusEdit: true });
+            } else if (action === "move") {
+                taskUI.openTaskDetail(taskId, cardTrigger, { focusMove: true });
+            } else if (action === "assign") {
+                taskUI.openTaskDetail(taskId, cardTrigger, { focusAssign: true });
+            } else if (action === "archive") {
+                void archiveTaskFromCardMenu(taskId);
+            }
+            return;
+        }
         if (!boardEl.contains(target)) {
             return;
         }
@@ -1470,35 +2651,11 @@ export function initProjectBoard() {
         const card = target.closest(".task-card");
         if (card) {
             const cardId = card.dataset.taskId;
-            const cardTrigger = card.querySelector(".task-card-title") || card;
             if (target.closest("[data-task-open]")) {
                 event.preventDefault();
                 closeMenusIn(clickRoot);
-                taskUI.openTaskDetail(cardId, cardTrigger);
-                return;
-            }
-            if (target.closest("[data-task-edit]")) {
-                event.preventDefault();
-                closeMenusIn(clickRoot);
-                taskUI.openTaskDetail(cardId, cardTrigger, { focusEdit: true });
-                return;
-            }
-            if (target.closest("[data-task-move]")) {
-                event.preventDefault();
-                closeMenusIn(clickRoot);
-                taskUI.openTaskDetail(cardId, cardTrigger, { focusMove: true });
-                return;
-            }
-            if (target.closest("[data-task-assign]")) {
-                event.preventDefault();
-                closeMenusIn(clickRoot);
-                taskUI.openTaskDetail(cardId, cardTrigger, { focusAssign: true });
-                return;
-            }
-            if (target.closest("[data-task-archive]")) {
-                event.preventDefault();
-                closeMenusIn(clickRoot);
-                archiveTaskFromCardMenu(cardId);
+                closeSharedCardMenu({ restoreFocus: false });
+                taskUI.openTaskDetail(cardId, card.querySelector(".task-card-title") || card);
                 return;
             }
         }
@@ -1588,10 +2745,29 @@ export function initProjectBoard() {
     });
 
     window.addEventListener("pagehide", () => {
-        if (boardReloadController) {
-            boardReloadController.abort();
+        if (boardSyncTimer) {
+            window.clearTimeout(boardSyncTimer);
+            boardSyncTimer = null;
+        }
+        if (syncRetryTimer) {
+            window.clearTimeout(syncRetryTimer);
+            syncRetryTimer = null;
+        }
+        stopFallbackSync();
+        if (boardSyncInFlight) {
+            boardSyncInFlight.controller.abort();
+            boardSyncInFlight = null;
+        }
+    });
+    window.addEventListener("pageshow", (event) => {
+        if (event.persisted && !stoppedForAccess) {
+            if (!realtimeHandle || !realtimeHandle.isConnected()) {
+                realtimeHandle?.reconnectNow();
+            }
+            requestBoardSync({ reason: "resume" });
         }
     });
 
     renderBoard();
+    startRealtime();
 }
