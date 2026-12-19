@@ -83,7 +83,7 @@ def render_markdown(result: dict[str, Any]) -> str:
         f"| gzip статики | `{checks['static_gzip_encoding']}`, "
         f"{checks['static_decoded_bytes']} → {checks['static_wire_bytes']} байт |",
         f"| Secure/HttpOnly/SameSite cookie | {checks['secure_cookie']} |",
-        f"| WSS + чужой Origin | подключение ok, чужой Origin отклонён 403 |",
+        "| WSS + чужой Origin | подключение ok, чужой Origin отклонён 403 |",
         f"| Нет idle-in-transaction в idle/after | {checks['idle_transactions_clear']} |",
         f"| Итоговая согласованность обоих профилей | {checks['profiles_consistent']} |",
         "",
