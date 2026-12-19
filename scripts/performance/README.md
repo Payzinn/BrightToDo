@@ -10,8 +10,9 @@
 - `seed.py` требует `PERFORMANCE_ALLOW_SEED=1`, базу `*_test` и локальный хост
   (или сервис `postgres` внутри изолированной сети Compose), а также `CSRF_SECRET`
   не короче 32 байт.
-- `benchmark.py`, `browser_benchmark.py`, `stability.py` и
-  `production_benchmark.py` принимают только `localhost`/`127.0.0.1`.
+- `benchmark.py`, `browser_benchmark.py`, `stability.py`, `profiles_benchmark.py`,
+  `concurrency_fix01.py`, `production_benchmark.py` и `production_profiles.py`
+  принимают только `localhost`/`127.0.0.1`.
 - Файл состояния содержит тестовые сессии и cookie: создавайте его с правами `600`
   во временном каталоге, не добавляйте в Git и не печатайте.
 - Нагрузка идёт на отдельную базу и отдельный процесс Uvicorn; во время
@@ -57,11 +58,26 @@ python scripts/performance/benchmark.py --base-url http://127.0.0.1:8010 `
   --state-file "$temp\perf_state.json" --suite traffic `
   --traffic-sizes 100,500,1000 --traffic-observers 10,25,50 --output "$temp\traffic.json"
 
-# Конкурентные изменения, 409 и инварианты БД
+# Конкурентные изменения, 409 и инварианты БД (повтор сценария E07-B)
 $env:PERFORMANCE_DATABASE_URL = $env:DATABASE_URL
 python scripts/performance/benchmark.py --base-url http://127.0.0.1:8010 `
   --state-file "$temp\perf_state.json" --suite concurrency `
   --concurrency-rounds 6 --output "$temp\concurrency.json"
+
+# Категории A-G FIX01 (не менее 30 пар независимых перемещений в категории B)
+python scripts/performance/concurrency_fix01.py --base-url http://127.0.0.1:8010 `
+  --state-file "$temp\perf_state.json" --rounds 30 --output "$temp\concurrency_fix01.json"
+```
+
+Совмещённые профили A (100 задач / 10 подключений) и B (1000 задач / 25
+подключений) с реальным UI Playwright, двумя независимыми браузерными
+контекстами, действиями перемещения/редактирования и проверкой не менее 50
+сопоставленных обновлений DOM на каждый контекст:
+
+```powershell
+python scripts/performance/profiles_benchmark.py --base-url http://127.0.0.1:8010 `
+  --state-file "$temp\perf_state.json" --profile all --duration 65 --warmup 5 `
+  --output "$temp\profiles_fix01.json"
 ```
 
 Перед чистой серией замеров перезапускайте `seed.py`: он пересоздаёт данные,
@@ -108,8 +124,11 @@ Workflow `.github/workflows/performance.yml` (`Performance benchmark`) запу�
 вручную (`workflow_dispatch`) или push только в ветку `feat/e07b-performance`.
 Он собирает существующий `compose.prod.yaml`, поднимает изолированную PostgreSQL
 с базой `brighttodo_perf_test`, заполняет её `seed.py`, проверяет HTTPS/WSS/gzip/
-Secure Cookie через Caddy и запускает `production_benchmark.py`. Скрипт измеряет
-`docker stats` контейнеров `postgres`, `app` и `caddy` в простое, при 5/10/25/50/100
-подключённых пользователях и после завершения нагрузки, а также задержки и трафик.
-Итоговые таблицы публикуются в GitHub Actions Job Summary; временные файлы с
-сессиями удаляются вместе с isolated stack.
+Secure Cookie через Caddy и запускает `production_profiles.py`. Скрипт последовательно
+измеряет оба профиля E07-B-FIX01: A (100 задач / 10 подключений) и B (1000 задач /
+25 подключений) с реальными `board.changed` и объединёнными GET доски, проверяет
+ошибки, 409, `/health`, `/ready`, соединения и транзитные транзакции PostgreSQL,
+размеры JSON/gzip, а также снимает `docker stats` контейнеров `postgres`, `app` и
+`caddy` в простое, во время каждого профиля и после нагрузки. Итоговые таблицы
+публикуются в GitHub Actions Job Summary; временные файлы с сессиями удаляются
+вместе с isolated stack.

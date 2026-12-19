@@ -166,6 +166,18 @@ def main() -> None:
             )
             version = assign.json()["version"]
             board_version = assign.json()["board_version"]
+            board_snapshot = (
+                await client.get(
+                    f"/api/v1/projects/{project_id}/board",
+                    headers=headers,
+                )
+            ).json()
+            progress_column = next(
+                column for column in board_snapshot["columns"] if column["id"] == progress_id
+            )
+            remaining_target_ids = [
+                item["id"] for item in progress_column["tasks"] if item["id"] != task_id
+            ]
             move = await measure(
                 "task_move_100",
                 "POST",
@@ -175,6 +187,10 @@ def main() -> None:
                     "target_position": 0,
                     "expected_task_version": version,
                     "expected_board_version": board_version,
+                    "target_prev_task_id": None,
+                    "target_next_task_id": remaining_target_ids[0]
+                    if remaining_target_ids
+                    else None,
                 },
             )
             version = move.json()["task_version"]

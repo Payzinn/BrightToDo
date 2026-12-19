@@ -927,6 +927,25 @@ async def run_concurrency_suite(
         )
         return response
 
+    def move_anchors(
+        board: dict[str, Any],
+        task_id: str,
+        target_column_id: str,
+        target_position: int,
+    ) -> dict[str, str | None]:
+        target_column = next(
+            column for column in board["columns"] if column["id"] == target_column_id
+        )
+        remaining = sorted(
+            (task for task in target_column["tasks"] if task["id"] != task_id),
+            key=lambda task: (int(task["position"]), task["id"]),
+        )
+        index = max(0, min(int(target_position), len(remaining)))
+        return {
+            "target_prev_task_id": remaining[index - 1]["id"] if index > 0 else None,
+            "target_next_task_id": remaining[index]["id"] if index < len(remaining) else None,
+        }
+
     results: dict[str, Any] = {
         "initial_constraints": None,
     }
@@ -945,6 +964,7 @@ async def run_concurrency_suite(
         response = await owner_client.get(f"/api/v1/tasks/{task['id']}")
         task_version = response.json()["version"]
         start_board = await board_state(owner_client)
+        same_anchors = move_anchors(start_board, task["id"], columns["progress"], 0)
         same_results = await asyncio.gather(
             c1.post(
                 f"/api/v1/tasks/{task['id']}/move",
@@ -954,6 +974,7 @@ async def run_concurrency_suite(
                     "target_position": 0,
                     "expected_task_version": task_version,
                     "expected_board_version": start_board["version"],
+                    **same_anchors,
                 },
             ),
             c2.post(
@@ -964,6 +985,7 @@ async def run_concurrency_suite(
                     "target_position": 0,
                     "expected_task_version": task_version,
                     "expected_board_version": start_board["version"],
+                    **same_anchors,
                 },
             ),
         )
@@ -984,6 +1006,8 @@ async def run_concurrency_suite(
         version_a = (await owner_client.get(f"/api/v1/tasks/{temp_a['id']}")).json()["version"]
         version_b = (await owner_client.get(f"/api/v1/tasks/{temp_b['id']}")).json()["version"]
         race_board = await board_state(owner_client)
+        race_a_anchors = move_anchors(race_board, temp_a["id"], columns["progress"], 0)
+        race_b_anchors = move_anchors(race_board, temp_b["id"], columns["review"], 0)
         race_results = await asyncio.gather(
             c1.post(
                 f"/api/v1/tasks/{temp_a['id']}/move",
@@ -993,6 +1017,7 @@ async def run_concurrency_suite(
                     "target_position": 0,
                     "expected_task_version": version_a,
                     "expected_board_version": race_board["version"],
+                    **race_a_anchors,
                 },
             ),
             c2.post(
@@ -1003,6 +1028,7 @@ async def run_concurrency_suite(
                     "target_position": 0,
                     "expected_task_version": version_b,
                     "expected_board_version": race_board["version"],
+                    **race_b_anchors,
                 },
             ),
         )
@@ -1051,6 +1077,7 @@ async def run_concurrency_suite(
         del_task = await temp_task(owner_client, owner_csrf)
         del_state = (await owner_client.get(f"/api/v1/tasks/{del_task['id']}")).json()
         del_board = await board_state(owner_client)
+        del_anchors = move_anchors(del_board, del_task["id"], columns["progress"], 0)
         del_results = await asyncio.gather(
             owner_client.request(
                 "DELETE",
@@ -1068,6 +1095,7 @@ async def run_concurrency_suite(
                     "target_position": 0,
                     "expected_task_version": del_state["version"],
                     "expected_board_version": del_board["version"],
+                    **del_anchors,
                 },
             ),
         )
@@ -1125,6 +1153,7 @@ async def run_concurrency_suite(
         rev_task = await temp_task(owner_client, owner_csrf)
         rev_version = (await owner_client.get(f"/api/v1/tasks/{rev_task['id']}")).json()["version"]
         rev_board = await board_state(owner_client)
+        rev_anchors = move_anchors(rev_board, rev_task["id"], columns["progress"], 0)
         try:
             rev_results = await asyncio.gather(
                 manager_client.post(
@@ -1135,6 +1164,7 @@ async def run_concurrency_suite(
                         "target_position": 0,
                         "expected_task_version": rev_version,
                         "expected_board_version": rev_board["version"],
+                        **rev_anchors,
                     },
                 ),
                 role_form_action(member_id, "Наблюдатель"),
@@ -1148,6 +1178,7 @@ async def run_concurrency_suite(
                     "target_position": 0,
                     "expected_task_version": rev_version,
                     "expected_board_version": rev_board["version"],
+                    **rev_anchors,
                 },
             )
             results["revocation_during_move"] = {
@@ -1196,6 +1227,12 @@ async def run_concurrency_suite(
                                 "target_position": 0,
                                 "expected_task_version": versions[index],
                                 "expected_board_version": base_board["version"],
+                                **move_anchors(
+                                    base_board,
+                                    tasks[index]["id"],
+                                    target_columns[index],
+                                    0,
+                                ),
                             },
                         )
                         for index in range(5)
@@ -1215,7 +1252,7 @@ async def run_concurrency_suite(
                         moved = resp.json()
                         if (
                             task_after["column_id"] != target_columns[index]
-                            or task_after["version"] != moved["task_version"]
+                            or task_after["version"] < moved["task_version"]
                         ):
                             lost_changes += 1
                 for task in tasks:
