@@ -543,8 +543,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          compose=(docker compose --env-file "$PROD_ENV_FILE" -f compose.prod.yaml -p "$PROD_PROJECT")
-          "${compose[@]}" up -d
+          compose() {
+            docker compose --env-file "$PROD_ENV_FILE" -f compose.prod.yaml -p "$PROD_PROJECT" "$@"
+          }
+          compose up -d
           bash scripts/ci/wait_for_stack.sh "$PROD_PROJECT" "$PROD_ENV_FILE"
 
           revision="$(compose exec -T postgres psql -U brighttodo -d brighttodo -tAc 'SELECT version_num FROM alembic_version' | tr -d '[:space:]')"
@@ -629,7 +631,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          compose=(docker compose --env-file "$PROD_ENV_FILE" -f compose.prod.yaml -p "$PROD_PROJECT")
+          compose() {
+            docker compose --env-file "$PROD_ENV_FILE" -f compose.prod.yaml -p "$PROD_PROJECT" "$@"
+          }
           set -a
           . "$PROD_ENV_FILE"
           set +a
@@ -810,9 +814,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          compose=(docker compose --env-file "$PROD_ENV_FILE" -f compose.prod.yaml -p "$PROD_PROJECT")
-          "${compose[@]}" down
-          "${compose[@]}" up -d
+          compose() {
+            docker compose --env-file "$PROD_ENV_FILE" -f compose.prod.yaml -p "$PROD_PROJECT" "$@"
+          }
+          compose down
+          compose up -d
           bash scripts/ci/wait_for_stack.sh "$PROD_PROJECT" "$PROD_ENV_FILE"
           test "$(curl -fsS --cacert "$SMOKE_CA_FILE" https://localhost/health)" = '{"status":"ok"}'
           test "$(curl -fsS --cacert "$SMOKE_CA_FILE" https://localhost/ready)" = '{"status":"ready"}'
@@ -838,9 +844,11 @@ jobs:
         run: |
           set +e
           if [ -n "${PROD_ENV_FILE:-}" ] && [ -f "${PROD_ENV_FILE:-}" ] && [ -n "${PROD_PROJECT:-}" ]; then
-            compose=(docker compose --env-file "$PROD_ENV_FILE" -f compose.prod.yaml -p "$PROD_PROJECT")
-            "${compose[@]}" ps -a
-            "${compose[@]}" logs --tail=120 migrate app postgres caddy
+            compose() {
+              docker compose --env-file "$PROD_ENV_FILE" -f compose.prod.yaml -p "$PROD_PROJECT" "$@"
+            }
+            compose ps -a
+            compose logs --tail=120 migrate app postgres caddy
             docker logs "${PROD_PROJECT}-restored-check" 2>&1 || true
           fi
           exit 0

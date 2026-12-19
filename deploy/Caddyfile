@@ -18,13 +18,12 @@
 	@static path /static/*
 	header @static Cache-Control "public, max-age=86400"
 
-	# Caddy supports WebSocket upgrades automatically. flush_interval -1 keeps
-	# streaming responses and long-lived WebSocket connections unbuffered.
+	# Caddy supports WebSocket upgrades automatically, passes Host and
+	# X-Forwarded-* by default, and flush_interval -1 keeps long-lived
+	# WebSocket connections unbuffered.
 	reverse_proxy app:8000 {
 		flush_interval -1
 		header_up Host {host}
-		header_up X-Forwarded-Proto {scheme}
-		header_up X-Forwarded-Host {host}
 	}
 
 	# Access logging is intentionally not enabled: invitation URLs contain
