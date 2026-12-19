@@ -13,6 +13,7 @@ from app.modules.realtime.access import (
     RealtimeAccessError,
     RealtimeAuthError,
     load_connection_context,
+    load_connection_contexts,
 )
 
 logger = logging.getLogger(__name__)
@@ -228,21 +229,26 @@ class RealtimeManager:
         snapshot = self._snapshot(connections)
         if not snapshot:
             return
+        keys = list(dict.fromkeys((conn.session_token_hash, conn.project_id) for conn in snapshot))
         results: dict[tuple[str, uuid.UUID], object] = {}
         async with get_session_factory()() as db:
-            for conn in snapshot:
-                key = (conn.session_token_hash, conn.project_id)
-                if key not in results:
+            if len(keys) <= 2:
+                for token_hash, project_id in keys:
+                    key = (token_hash, project_id)
                     try:
                         results[key] = await load_connection_context(
                             db,
-                            project_id=conn.project_id,
-                            session_token_hash=conn.session_token_hash,
+                            project_id=project_id,
+                            session_token_hash=token_hash,
                         )
                     except RealtimeAuthError as exc:
                         results[key] = exc
                     except RealtimeAccessError as exc:
                         results[key] = exc
+            else:
+                results = await load_connection_contexts(db, keys)
+            for conn in snapshot:
+                key = (conn.session_token_hash, conn.project_id)
                 result = results[key]
                 if isinstance(result, RealtimeAuthError):
                     conn.request_close(4001, "session_invalid")
