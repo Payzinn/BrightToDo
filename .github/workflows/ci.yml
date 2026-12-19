@@ -613,6 +613,11 @@ jobs:
             exit 1
           fi
           echo "FIRST_RUN_READY"
+          sleep 5
+          echo "IDLE_CONTAINER_STATS"
+          docker stats --no-stream \
+            --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.BlockIO}}' \
+            $(compose ps -q)
 
       - name: Run production HTTPS and WebSocket smoke
         shell: bash
