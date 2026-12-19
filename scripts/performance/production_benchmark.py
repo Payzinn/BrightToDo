@@ -577,6 +577,10 @@ async def run_tier(
                         if task_columns[task_id] != columns["progress"]
                         else columns["todo"]
                     )
+                    for affected in payload.get("affected_tasks") or []:
+                        affected_id = str(affected.get("id"))
+                        if affected_id in task_versions:
+                            task_versions[affected_id] = int(affected["version"])
                 board_version = int(payload["board_version"])
                 event_version = board_version
                 await asyncio.gather(
