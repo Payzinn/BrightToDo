@@ -1042,8 +1042,12 @@ def test_transfer_ownership_and_owner_only_actions(
             await _login(member_b, email="member-b@example.com")
             page = await member_b.get(f"/companies/{company_id}")
             assert page.status_code == 200
-            assert "Передача владения" in page.text
-            assert "Удаление компании" in page.text
+            assert "Передача владения" not in page.text
+            assert "Удаление компании" not in page.text
+            settings_page = await member_b.get(f"/companies/{company_id}?section=settings")
+            assert settings_page.status_code == 200
+            assert "Передача владения" in settings_page.text
+            assert "Удаление компании" in settings_page.text
 
     run_async(scenario())
 
@@ -2396,13 +2400,19 @@ def test_display_name_escaping_and_email_privacy_for_members(
             )
             page = await owner.get(f"/companies/{company_id}")
             assert page.status_code == 200
-            assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page.text
             assert "<script>alert(1)</script>" not in page.text
-            assert "member.b@example.com" not in page.text
-            assert "s***@example.com" in page.text
             assert "secret.customer@example.com" not in page.text
             assert OWNER_EMAIL not in page.text
             assert OWNER_NAME in page.text
+            members_page = await owner.get(f"/companies/{company_id}?section=members")
+            assert members_page.status_code == 200
+            assert "&lt;script&gt;alert(1)&lt;/script&gt;" in members_page.text
+            assert "<script>alert(1)</script>" not in members_page.text
+            assert "member.b@example.com" not in members_page.text
+            assert "s***@example.com" in members_page.text
+            assert "secret.customer@example.com" not in members_page.text
+            assert OWNER_EMAIL not in members_page.text
+            assert OWNER_NAME in members_page.text
 
         async with _client() as owner:
             await _login(owner, email=OWNER_EMAIL)
@@ -2491,26 +2501,64 @@ def test_company_lists_pagination_and_no_n_plus_one_queries(
         async with _client() as owner:
             await _login(owner, email=OWNER_EMAIL)
             engine = get_engine()
-            statements = []
-            event.listen(engine.sync_engine, "before_cursor_execute", before_cursor_execute)
-            try:
-                first_page = await owner.get(f"/companies/{company_id}")
-                second_page = await owner.get(
-                    f"/companies/{company_id}?members_page=2&invitations_page=2"
+
+            async def fetch(path: str):
+                request_statements: list[str] = []
+
+                def collect(
+                    _conn,
+                    _cursor,
+                    statement,
+                    _parameters,
+                    _context,
+                    _executemany,
+                ) -> None:
+                    request_statements.append(statement)
+
+                event.listen(engine.sync_engine, "before_cursor_execute", collect)
+                try:
+                    response = await owner.get(path)
+                finally:
+                    event.remove(engine.sync_engine, "before_cursor_execute", collect)
+                return response, len(request_statements)
+
+            members_first, members_first_queries = await fetch(
+                f"/companies/{company_id}?section=members"
+            )
+            members_second, members_second_queries = await fetch(
+                f"/companies/{company_id}?section=members&members_page=2"
+            )
+            invitations_first, invitations_first_queries = await fetch(
+                f"/companies/{company_id}?section=invitations"
+            )
+            invitations_second, invitations_second_queries = await fetch(
+                f"/companies/{company_id}?section=invitations&invitations_page=2"
+            )
+            overview, overview_queries = await fetch(f"/companies/{company_id}")
+            assert overview.status_code == 200
+            assert "Всего: 26" not in overview.text
+            assert members_first.status_code == 200
+            assert "Всего: 26" in members_first.text
+            assert "Страница 1 из 2" in members_first.text
+            assert members_second.status_code == 200
+            assert "Страница 2 из 2" in members_second.text
+            assert invitations_first.status_code == 200
+            assert "Страница 1 из 2" in invitations_first.text
+            assert invitations_second.status_code == 200
+            assert "Страница 2 из 2" in invitations_second.text
+            assert overview_queries == baseline_queries
+            assert members_first_queries == members_second_queries
+            assert invitations_first_queries == invitations_second_queries
+            assert members_first_queries <= baseline_queries + 5
+            assert invitations_first_queries <= baseline_queries + 5
+            assert (
+                max(
+                    overview_queries,
+                    members_first_queries,
+                    invitations_first_queries,
                 )
-            finally:
-                event.remove(
-                    engine.sync_engine,
-                    "before_cursor_execute",
-                    before_cursor_execute,
-                )
-            assert first_page.status_code == 200
-            assert second_page.status_code == 200
-            assert "Всего: 26" in first_page.text
-            assert "Страница 1 из 2" in first_page.text
-            assert "Страница 2 из 2" in second_page.text
-            assert len(statements) <= baseline_queries * 3 + 4
-            assert len(statements) < 25
+                < 20
+            )
 
     run_async(scenario())
 
