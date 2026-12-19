@@ -1,0 +1,133 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "${LOG_MAX_SIZE:-10m}"
+    max-file: "${LOG_MAX_FILE:-3}"
+
+x-app-image: &app-image
+  image: ${APP_IMAGE:-brighttodo:prod}
+  build:
+    context: .
+    dockerfile: Dockerfile
+
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Задайте POSTGRES_DB в .env.production}
+      POSTGRES_USER: ${POSTGRES_USER:?Задайте POSTGRES_USER в .env.production}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env.production}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\"",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    logging: *default-logging
+    stop_grace_period: 30s
+
+  migrate:
+    <<: *app-image
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      DATABASE_URL: "postgresql+psycopg://${POSTGRES_USER:?Задайте POSTGRES_USER}:${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:?Задайте POSTGRES_DB}"
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    networks:
+      - backend
+    logging: *default-logging
+
+  app:
+    <<: *app-image
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      DATABASE_URL: "postgresql+psycopg://${POSTGRES_USER:?Задайте POSTGRES_USER}:${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:?Задайте POSTGRES_DB}"
+      CSRF_SECRET: ${CSRF_SECRET:?Задайте CSRF_SECRET в .env.production}
+      SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-604800}
+      SESSION_COOKIE_NAME: ${SESSION_COOKIE_NAME:-brighttodo_session}
+      SESSION_COOKIE_SECURE: "true"
+      CSRF_COOKIE_NAME: ${CSRF_COOKIE_NAME:-brighttodo_csrf}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Задайте ALLOWED_ORIGINS в .env.production}
+      REALTIME_REVALIDATE_SECONDS: ${REALTIME_REVALIDATE_SECONDS:-15}
+      LOGIN_RATE_LIMIT_MAX_ATTEMPTS: ${LOGIN_RATE_LIMIT_MAX_ATTEMPTS:-5}
+      LOGIN_RATE_LIMIT_WINDOW_SECONDS: ${LOGIN_RATE_LIMIT_WINDOW_SECONDS:-900}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.30.0.10}
+    expose:
+      - "8000"
+    networks:
+      - proxy
+      - backend
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    logging: *default-logging
+    stop_grace_period: 30s
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?Задайте DOMAIN в .env.production}
+      ACME_EMAIL: ${ACME_EMAIL:?Задайте ACME_EMAIL в .env.production}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      proxy:
+        ipv4_address: 172.30.0.10
+    logging: *default-logging
+    stop_grace_period: 10s
+
+networks:
+  proxy:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  backend:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:
