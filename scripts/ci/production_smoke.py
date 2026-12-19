@@ -151,8 +151,9 @@ async def wait_ws_message(ws, expected_type: str, timeout: float = 12.0) -> dict
 async def wait_ws_close(ws, timeout: float = 10.0) -> int | None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
+        remaining = max(0.1, deadline - time.monotonic())
         try:
-            message = await ws.recv()
+            message = await asyncio.wait_for(ws.recv(), timeout=min(1.0, remaining))
             if isinstance(message, str):
                 payload = json.loads(message)
                 if payload.get("type") == "sync.required":
@@ -162,6 +163,13 @@ async def wait_ws_close(ws, timeout: float = 10.0) -> int | None:
         except ConnectionClosed as exc:
             return exc.rcvd.code if exc.rcvd is not None else 1006
     raise AssertionError("WebSocket did not close")
+
+
+async def close_ws(ws) -> None:
+    try:
+        await ws.close()
+    except Exception:
+        pass
 
 
 async def invite_member(owner: httpx.AsyncClient, csrf: str, company_id: str) -> str:
@@ -192,8 +200,8 @@ async def phase1() -> None:
     if not PASSWORD or not CA_FILE:
         raise RuntimeError("SMOKE_PASSWORD and SMOKE_CA_FILE are required")
     suffix = str(int(time.time()))
-    owner_email = f"smoke-owner-{suffix}@example.test"
-    member_email = f"smoke-member-{suffix}@example.test"
+    owner_email = f"smoke-owner-{suffix}@example.com"
+    member_email = f"smoke-member-{suffix}@example.com"
     owner = make_client()
     member = make_client()
     try:
@@ -307,7 +315,7 @@ async def phase1() -> None:
             closed_code = await wait_ws_close(ws_b)
             print(f"WEB_SOCKET_CLOSED_AFTER_APP_RESTART={closed_code}")
         finally:
-            await ws_b.close()
+            await close_ws(ws_b)
 
         await wait_health(owner, "/ready", 200, timeout=60.0)
         ws_reconnected = await ws_connect(project_id, cookie_header(member), origin=BASE_URL)
@@ -330,7 +338,7 @@ async def phase1() -> None:
             changed = await wait_ws_message(ws_reconnected, "board.changed")
             assert changed["board_version"] == moved_back.json()["board_version"], changed
         finally:
-            await ws_reconnected.close()
+            await close_ws(ws_reconnected)
     finally:
         await owner.aclose()
         await member.aclose()
@@ -398,7 +406,7 @@ async def phase2() -> None:
             denied = await member.get(f"/api/v1/projects/{state['project_id']}/board")
             assert denied.status_code in {403, 404}, denied.status_code
         finally:
-            await ws_b.close()
+            await close_ws(ws_b)
 
         dashboard = await owner.get("/dashboard")
         assert dashboard.status_code == 200, dashboard.text
