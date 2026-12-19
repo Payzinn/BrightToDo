@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import gzip
 import json
+import os
 import subprocess
 import sys
 import time
@@ -843,7 +844,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--compose-env-file", required=True)
     parser.add_argument("--compose-file", default="compose.prod.yaml")
     parser.add_argument("--login-email", default="perf-owner@example.com")
-    parser.add_argument("--login-password", default="")
+    parser.add_argument("--login-password", default=os.environ.get("PERF_LOGIN_PASSWORD", ""))
     parser.add_argument("--duration", type=float, default=65.0)
     parser.add_argument("--warmup", type=float, default=5.0)
     parser.add_argument("--output", default="")
