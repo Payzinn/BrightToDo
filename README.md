@@ -253,6 +253,12 @@ docker compose --env-file .env.production -f compose.prod.yaml -p brighttodo-pro
 
 Миграции применяются автоматически сервисом `migrate` до запуска приложения. Для резервного копирования и восстановления используйте `scripts/backup/backup.sh` и `scripts/backup/restore.sh` (custom-дамп PostgreSQL, защита от перезаписи и восстановления поверх production-базы). Полная инструкция по требованиям к серверу, домену, HTTPS, обновлению, откату, резервному копированию, проверке WebSocket и поведению при недоступности PostgreSQL находится в `deploy/README.md`.
 
+## Проверка производительности
+
+Воспроизводимые инструменты нагрузочных измерений находятся в `scripts/performance/`: генератор синтетических данных (`seed.py`), HTTP/WebSocket/трафик/конкурентные сценарии (`benchmark.py`), SQL-аудит и EXPLAIN (`sql_audit.py`), замер ревалидации прав (`revalidate_benchmark.py`), браузерные измерения Playwright (`browser_benchmark.py`) и проверка стабильности (`stability.py`). Все они работают только с локальным стендом и отдельной тестовой базой `*_test`; инструкция и ограничения приведены в `scripts/performance/README.md`.
+
+Отдельный workflow `.github/workflows/performance.yml` (`Performance benchmark`) запускается вручную или push только в ветку `feat/e07b-performance`, не на обычных push. Он поднимает существующий `compose.prod.yaml` с изолированной тестовой базой, проверяет HTTPS/WSS/gzip/Secure Cookie через Caddy, измеряет задержки и показатели `docker stats` (`postgres`, `app`, `caddy`) при 5/10/25/50/100 пользователях и выводит таблицы в Job Summary. Временные файлы с тестовыми сессиями не публикуются.
+
 ## Автоматические проверки
 
 В репозитории настроен GitHub Actions workflow `.github/workflows/ci.yml`. При push в `master`, `feat/**`, `fix/**`, pull request в `master` и ручном запуске (`workflow_dispatch`) на Ubuntu 24.04 проверяются Python 3.11 и 3.15 на настоящей PostgreSQL 17, запущенной через `compose.yaml`:
@@ -267,7 +273,7 @@ docker compose --env-file .env.production -f compose.prod.yaml -p brighttodo-pro
 
 Отдельный обязательный job `production-docker` проверяет production-конфигурацию: `docker compose config`, валидацию `deploy/Caddyfile`, сборку `Dockerfile`, содержимое образа и отсутствие dev-зависимостей, запуск `compose.prod.yaml` с пустой базой, автоматические миграции, HTTPS/HTTP-заголовки, регистрацию/вход/компанию/проект/задачу, WSS-синхронизацию через Caddy, перезапуск с сохранением данных, резервное копирование и восстановление в отдельную базу, а также очистку временных ресурсов. Образ не публикуется во внешние registry, автоматического deploy нет.
 
-Устаревшие запуски одной ветки отменяются через `concurrency`. Workflow имеет только разрешение `contents: read` и не публикует приложение.
+Устаревшие запуски одной ветки отменяются через `concurrency`. Workflow имеет только разрешение `contents: read` и не публикует приложение. Нагрузочная проверка production Compose вынесена в отдельный workflow `Performance benchmark` (`.github/workflows/performance.yml`) и не запускается на обычных push в `master`.
 
 ## Тесты и проверки
 
