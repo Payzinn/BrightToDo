@@ -68,7 +68,8 @@ export async function apiRequest(url, options = {}) {
         init.body = JSON.stringify(body);
     }
     const upperMethod = method.toUpperCase();
-    if (csrf && upperMethod !== "GET" && upperMethod !== "HEAD") {
+    const isMutation = upperMethod !== "GET" && upperMethod !== "HEAD";
+    if (csrf && isMutation) {
         requestHeaders["X-CSRF-Token"] = getCsrfToken();
     }
     if (signal) {
@@ -81,10 +82,14 @@ export async function apiRequest(url, options = {}) {
         if (error && error.name === "AbortError") {
             throw error;
         }
-        throw new ApiError(
-            0,
-            "Не удалось связаться с сервером. Проверьте подключение и повторите попытку.",
-        );
+        let message = "Не удалось связаться с сервером. Проверьте подключение и повторите попытку.";
+        if (isMutation) {
+            message =
+                typeof navigator !== "undefined" && navigator.onLine === false
+                    ? "Связь с сервером потеряна. Результат последнего действия пока не подтверждён."
+                    : "Не удалось подтвердить результат операции. Обновляем данные с сервера.";
+        }
+        throw new ApiError(0, message);
     }
     let payload = null;
     if (response.status !== 204) {

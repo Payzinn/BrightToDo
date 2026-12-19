@@ -438,6 +438,150 @@ def test_rapid_realtime_events_are_coalesced_without_losing_updates(
         manager_context.close()
 
 
+def test_uncertain_create_result_is_not_retried_and_reconciles(
+    browser, workspace: support.Workspace
+) -> None:
+    context = support.make_context(browser)
+    try:
+        page = context.new_page()
+        support.open_project(page, workspace, workspace.owner_email)
+        create_posts: list[str] = []
+        page.on(
+            "request",
+            lambda request: (
+                create_posts.append(request.url)
+                if request.method == "POST"
+                and request.url.endswith(f"/api/v1/projects/{workspace.project_id}/tasks")
+                else None
+            ),
+        )
+        delivered_statuses: list[int] = []
+        route_pattern = f"**/api/v1/projects/{workspace.project_id}/tasks"
+
+        def lose_response(route):
+            if route.request.method != "POST":
+                route.continue_()
+                return
+            response = route.fetch()
+            delivered_statuses.append(response.status)
+            route.abort()
+
+        page.route(route_pattern, lose_response)
+        try:
+            page.locator(".project-bar-actions [data-open-create-task]").click()
+            dialog = page.locator("#task-create-dialog")
+            dialog.wait_for(state="visible")
+            title = "Неопределённый результат"
+            dialog.locator("[data-task-create-title]").fill(title)
+            dialog.locator("[data-task-create-description]").fill(
+                "Ответ потерян после фиксации на сервере."
+            )
+            dialog.locator("[data-task-create-priority]").select_option("high")
+            dialog.locator("[data-task-create-submit]").click()
+            error_box = dialog.locator("[data-task-create-error]")
+            error_box.wait_for(state="visible", timeout=8000)
+            assert "Не удалось подтвердить результат операции" in error_box.inner_text()
+            assert dialog.locator("[data-task-create-title]").input_value() == title
+            assert not dialog.locator("[data-task-create-submit]").is_disabled()
+            assert delivered_statuses == [201], delivered_statuses
+            page.wait_for_function(
+                """(title) => Array.from(document.querySelectorAll('.task-card-title')).some(
+                    el => el.textContent === title
+                )""",
+                arg=title,
+                timeout=8000,
+            )
+            page.wait_for_timeout(600)
+            assert len(create_posts) == 1, create_posts
+            with support.api_session(workspace.base_url, workspace.owner_email) as (
+                client,
+                _csrf,
+            ):
+                board = client.get(f"/api/v1/projects/{workspace.project_id}/board").json()
+                matching = [
+                    task
+                    for column in board["columns"]
+                    for task in column["tasks"]
+                    if task["title"] == title
+                ]
+            assert len(matching) == 1, matching
+            page.keyboard.press("Escape")
+            confirm = page.locator(".confirm-modal")
+            confirm.wait_for(state="visible")
+            confirm.get_by_role("button", name="Закрыть без сохранения").click()
+            dialog.wait_for(state="hidden")
+            card = support.card_locator(page, matching[0]["id"])
+            card.wait_for(state="visible")
+            assert page.locator(".task-card-title", has_text=title).count() == 1
+        finally:
+            page.unroute(route_pattern, lose_response)
+    finally:
+        context.close()
+
+
+def test_partial_own_response_after_intermediate_change_requests_full_snapshot(
+    browser, workspace: support.Workspace, browser_database_url: str
+) -> None:
+    context = support.make_context(browser)
+    try:
+        page = context.new_page()
+        support.open_project(page, workspace, workspace.owner_email)
+        board_gets: list[str] = []
+        page.on(
+            "request",
+            lambda request: (
+                board_gets.append(request.url)
+                if request.method == "GET" and request.url.endswith("/board")
+                else None
+            ),
+        )
+        with psycopg.connect(support.psycopg_dsn(browser_database_url)) as conn:
+            board_version = conn.execute(
+                "SELECT version FROM boards WHERE id = %s", (workspace.board_id,)
+            ).fetchone()[0]
+            conn.execute(
+                "UPDATE tasks SET title = %s, version = version + 1, updated_at = now() "
+                "WHERE id = %s",
+                ("Промежуточное чужое изменение", workspace.task_move_id),
+            )
+            conn.execute(
+                "UPDATE boards SET version = %s, updated_at = now() WHERE id = %s",
+                (board_version + 1, workspace.board_id),
+            )
+            conn.commit()
+
+        card = support.card_locator(page, workspace.task_edit_id)
+        card.locator(".task-card-title").click()
+        detail = page.locator("#task-detail-dialog")
+        detail.wait_for(state="visible")
+        detail.locator("[data-task-detail-content]").wait_for(state="visible")
+        detail.locator("[data-task-edit-start]").click()
+        detail.locator("[data-task-edit-form]").wait_for(state="visible")
+        detail.locator("[data-task-edit-title]").fill("Своё изменение после промежуточного")
+        board_gets.clear()
+        with page.expect_response(
+            lambda response: (
+                response.request.method == "PATCH"
+                and response.url.endswith(f"/api/v1/tasks/{workspace.task_edit_id}")
+            )
+        ) as response_info:
+            detail.locator("[data-task-edit-submit]").click()
+        assert response_info.value.status == 200
+        detail.locator("[data-task-edit-form]").wait_for(state="hidden")
+        support.wait_card_title(page, workspace.task_edit_id, "Своё изменение после промежуточного")
+        support.wait_card_title(page, workspace.task_move_id, "Промежуточное чужое изменение")
+        page.wait_for_function(
+            """() => Array.from(document.querySelectorAll('.task-card-title')).some(
+                el => el.textContent === 'Промежуточное чужое изменение'
+            )"""
+        )
+        assert len(board_gets) >= 1, board_gets
+        page.keyboard.press("Escape")
+        detail.wait_for(state="hidden")
+    finally:
+        context.close()
+
+
 def test_reconnect_after_server_restart_restores_missed_change(
     browser,
     workspace: support.Workspace,
