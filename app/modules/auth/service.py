@@ -19,6 +19,7 @@ from app.core.security import (
 )
 from app.modules.auth.models import UserSession
 from app.modules.auth.rate_limit import LoginRateLimiter
+from app.modules.realtime.notifications import publish_access_changed
 from app.modules.users.models import User, normalize_email
 
 DUMMY_PASSWORD_HASH = (
@@ -133,26 +134,35 @@ async def login_user(
     return user, token
 
 
-async def get_user_by_session_token(db: AsyncSession, raw_token: str) -> User | None:
-    if not raw_token or len(raw_token) > MAX_SESSION_TOKEN_LENGTH:
-        return None
+async def get_user_by_session_hash(db: AsyncSession, token_hash: str) -> User | None:
     result = await db.execute(
         select(User)
         .join(UserSession, UserSession.user_id == User.id)
         .where(
-            UserSession.token_hash == hash_session_token(raw_token),
+            UserSession.token_hash == token_hash,
             UserSession.expires_at > datetime.now(UTC),
         )
     )
     return result.scalar_one_or_none()
 
 
+async def get_user_by_session_token(db: AsyncSession, raw_token: str) -> User | None:
+    if not raw_token or len(raw_token) > MAX_SESSION_TOKEN_LENGTH:
+        return None
+    return await get_user_by_session_hash(db, hash_session_token(raw_token))
+
+
 async def logout_user(db: AsyncSession, raw_token: str | None) -> None:
     if not raw_token or len(raw_token) > MAX_SESSION_TOKEN_LENGTH:
         return
-    await db.execute(
-        delete(UserSession).where(UserSession.token_hash == hash_session_token(raw_token))
-    )
+    token_hash = hash_session_token(raw_token)
+    session = (
+        await db.execute(select(UserSession).where(UserSession.token_hash == token_hash))
+    ).scalar_one_or_none()
+    if session is None:
+        return
+    await db.execute(delete(UserSession).where(UserSession.token_hash == token_hash))
+    await publish_access_changed(db, user_id=session.user_id)
     try:
         await db.commit()
     except Exception:

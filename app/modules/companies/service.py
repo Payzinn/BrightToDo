@@ -49,6 +49,7 @@ from app.modules.companies.schemas import (
     RoleIdData,
     RoleUpdateData,
 )
+from app.modules.realtime.notifications import publish_access_changed
 from app.modules.users.models import User
 
 DEFAULT_PAGE_SIZE = 20
@@ -647,6 +648,7 @@ async def update_role(
                 actor_id=access.member.user_id,
                 member_ids=affected_member_ids,
             )
+            await publish_access_changed(db, company_id=access.company.id)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -765,6 +767,7 @@ async def assign_member_role(
     )
 
     await lock_company_boards_for_update(db, access.company.id)
+    role_changed = target_member.role_id != target_role.id
     target_member.role_id = target_role.id
     try:
         await db.flush()
@@ -774,6 +777,8 @@ async def assign_member_role(
             actor_id=access.member.user_id,
             member_ids=[target_member.id],
         )
+        if role_changed:
+            await publish_access_changed(db, company_id=access.company.id)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -849,6 +854,7 @@ async def remove_member(
         await _revoke_active_invitations_created_by(
             db, access.company.id, target_member.user_id, now
         )
+        await publish_access_changed(db, company_id=access.company.id)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -894,6 +900,7 @@ async def leave_company(db: AsyncSession, access: CompanyAccess) -> None:
         await _revoke_active_invitations_created_by(
             db, access.company.id, access.member.user_id, now
         )
+        await publish_access_changed(db, company_id=access.company.id)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -977,6 +984,7 @@ async def transfer_ownership(
             actor_id=actor.id,
             member_ids=[actor_member.id],
         )
+        await publish_access_changed(db, company_id=company.id)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -1035,6 +1043,7 @@ async def delete_company(
             .where(Company.id == company.id)
             .execution_options(synchronize_session=False)
         )
+        await publish_access_changed(db, company_id=company.id)
         await db.commit()
     except Exception:
         await db.rollback()

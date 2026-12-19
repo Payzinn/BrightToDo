@@ -91,3 +91,8 @@ class BoardResponse(BaseModel):
     version: int
     updated_at: datetime
     columns: list[BoardColumnResponse]
+    project_name: str = ""
+    project_visibility: Literal["open", "private"] = "open"
+    project_archived: bool = False
+    today: date | None = None
+    permissions: dict[str, bool] = Field(default_factory=dict)

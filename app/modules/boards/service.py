@@ -25,6 +25,7 @@ from app.modules.companies.models import CompanyMember
 from app.modules.companies.permissions import Permission
 from app.modules.projects.dependencies import ProjectAccess, build_project_access
 from app.modules.projects.models import Project
+from app.modules.realtime.notifications import publish_board_changed
 from app.modules.tasks.models import Task, TaskEvent
 from app.modules.users.models import User
 
@@ -187,6 +188,7 @@ async def create_column(
     db.add(column)
     board.version += 1
     board.updated_at = now
+    await publish_board_changed(db, board.id, board.version)
     try:
         await db.commit()
     except IntegrityError as exc:
@@ -319,6 +321,7 @@ async def update_column(
     column.updated_at = now
     board.version += 1
     board.updated_at = now
+    await publish_board_changed(db, board.id, board.version)
     try:
         await db.commit()
     except Exception:
@@ -423,6 +426,7 @@ async def move_column(
         )
         board.version += 1
         board.updated_at = now
+        await publish_board_changed(db, board.id, board.version)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -501,6 +505,7 @@ async def delete_column(
         )
         board.version += 1
         board.updated_at = now
+        await publish_board_changed(db, board.id, board.version)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -590,6 +595,20 @@ async def get_board_state(
                 completed_at=completed_at,
             )
         )
+    project = project_access.project
+    project_archived = project.archived_at is not None
+    permissions = {
+        "viewTasks": project_access.can(Permission.TASK_VIEW.value),
+        "createTask": not project_archived and project_access.can(Permission.TASK_CREATE.value),
+        "editTask": project_access.can(Permission.TASK_EDIT.value),
+        "deleteTask": project_access.can(Permission.TASK_DELETE.value),
+        "assignTask": project_access.can(Permission.TASK_ASSIGN.value),
+        "moveAll": project_access.can(Permission.TASK_MOVE.value),
+        "moveAssigned": project_access.can(Permission.TASK_MOVE_ASSIGNED.value),
+        "manageColumns": not project_archived and project_access.can(Permission.PROJECT_EDIT.value),
+        "editProject": project_access.can(Permission.PROJECT_EDIT.value),
+        "deleteProject": project_access.can(Permission.PROJECT_DELETE.value),
+    }
     return BoardResponse(
         id=board.id,
         project_id=board.project_id,
@@ -605,4 +624,9 @@ async def get_board_state(
             )
             for column in columns
         ],
+        project_name=project.name,
+        project_visibility=project.visibility,
+        project_archived=project_archived,
+        today=datetime.now(UTC).date(),
+        permissions=permissions,
     )

@@ -18,6 +18,7 @@ from app.modules.companies.permissions import Permission, has_permission
 from app.modules.companies.service import load_role_permissions
 from app.modules.projects.dependencies import ProjectAccess, build_project_access
 from app.modules.projects.models import Project, ProjectMember
+from app.modules.realtime.notifications import publish_board_changed
 from app.modules.tasks.dependencies import TaskAccess
 from app.modules.tasks.models import Task, TaskEvent
 from app.modules.tasks.schemas import (
@@ -470,6 +471,7 @@ async def create_task(
         )
         board.version += 1
         board.updated_at = now
+        await publish_board_changed(db, board.id, board.version)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -528,6 +530,7 @@ async def update_task(
             changes=changes,
             now=now,
         )
+        await publish_board_changed(db, board.id, board.version)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -574,6 +577,7 @@ async def assign_task(
             changes={"assignee_member_id": data.assignee_member_id},
             now=now,
         )
+        await publish_board_changed(db, board.id, board.version)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -615,6 +619,7 @@ async def archive_task(
             changes={"archived_at": now},
             now=now,
         )
+        await publish_board_changed(db, board.id, board.version)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -671,6 +676,7 @@ async def restore_task(
             changes=changes,
             now=now,
         )
+        await publish_board_changed(db, board.id, board.version)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -717,6 +723,7 @@ async def delete_task(
             await _compact_column_after_position(db, column_id, removed_position, now)
         board.version += 1
         board.updated_at = now
+        await publish_board_changed(db, board.id, board.version)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -847,6 +854,7 @@ async def _move_within_column(
             changes=changes,
             now=now,
         )
+        await publish_board_changed(db, board.id, board.version)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -1019,6 +1027,7 @@ async def _move_between_columns(
             changes=changes,
             now=now,
         )
+        await publish_board_changed(db, board.id, board.version)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -1168,12 +1177,15 @@ async def _clear_assignment_rows(
         )
         .execution_options(synchronize_session=False)
     )
-    await db.execute(
+    board_update_result = await db.execute(
         update(Board)
         .where(Board.id.in_(board_ids))
         .values(version=Board.version + 1, updated_at=now)
+        .returning(Board.id, Board.version)
         .execution_options(synchronize_session=False)
     )
+    for board_id, board_version in board_update_result.all():
+        await publish_board_changed(db, board_id, board_version)
     await db.execute(
         insert(TaskEvent),
         [

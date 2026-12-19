@@ -1,5 +1,6 @@
 import os
 import secrets
+from urllib.parse import urlsplit
 
 APP_NAME = "BrightToDo"
 APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
@@ -13,6 +14,7 @@ DEFAULT_SESSION_COOKIE_NAME = "brighttodo_session"
 DEFAULT_CSRF_COOKIE_NAME = "brighttodo_csrf"
 DEFAULT_LOGIN_RATE_LIMIT_MAX_ATTEMPTS = 5
 DEFAULT_LOGIN_RATE_LIMIT_WINDOW_SECONDS = 15 * 60
+DEFAULT_REALTIME_REVALIDATE_SECONDS = 15
 MIN_CSRF_SECRET_BYTES = 32
 
 _ephemeral_csrf_secret: bytes | None = None
@@ -94,3 +96,23 @@ def get_login_rate_limit_window_seconds() -> int:
     return _get_positive_int_env(
         "LOGIN_RATE_LIMIT_WINDOW_SECONDS", DEFAULT_LOGIN_RATE_LIMIT_WINDOW_SECONDS
     )
+
+
+def get_realtime_revalidate_seconds() -> int:
+    return _get_positive_int_env("REALTIME_REVALIDATE_SECONDS", DEFAULT_REALTIME_REVALIDATE_SECONDS)
+
+
+def get_allowed_origins() -> tuple[str, ...]:
+    raw_value = os.getenv("ALLOWED_ORIGINS", "")
+    origins: list[str] = []
+    for part in raw_value.split(","):
+        value = part.strip().rstrip("/")
+        if not value:
+            continue
+        parsed = urlsplit(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.path:
+            raise RuntimeError(
+                "Каждый Origin в ALLOWED_ORIGINS должен иметь вид http(s)://host[:port]"
+            )
+        origins.append(f"{parsed.scheme}://{parsed.netloc}".lower())
+    return tuple(dict.fromkeys(origins))

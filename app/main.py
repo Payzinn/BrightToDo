@@ -16,6 +16,8 @@ from app.modules.boards.router import router as boards_router
 from app.modules.companies.exceptions import CompanyError
 from app.modules.companies.router import router as companies_router
 from app.modules.projects.router import router as projects_router
+from app.modules.realtime.router import router as realtime_router
+from app.modules.realtime.runtime import RealtimeRuntime
 from app.modules.tasks.router import router as tasks_router
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -24,9 +26,16 @@ install_invitation_token_logging_filter()
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    yield
-    await dispose_engine()
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    runtime = RealtimeRuntime()
+    application.state.realtime_manager = runtime.manager
+    await runtime.start()
+    try:
+        yield
+    finally:
+        await runtime.stop()
+        application.state.realtime_manager = None
+        await dispose_engine()
 
 
 app = FastAPI(title=APP_NAME, debug=APP_DEBUG, lifespan=lifespan)
@@ -36,6 +45,7 @@ app.include_router(companies_router)
 app.include_router(projects_router)
 app.include_router(boards_router)
 app.include_router(tasks_router)
+app.include_router(realtime_router)
 
 
 @app.middleware("http")

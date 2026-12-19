@@ -22,6 +22,7 @@ from app.modules.projects.schemas import (
     ProjectMemberResponse,
     ProjectUpdate,
 )
+from app.modules.realtime.notifications import publish_access_changed
 from app.modules.users.models import User
 
 DEFAULT_COLUMNS: tuple[tuple[str, bool], ...] = (
@@ -237,6 +238,7 @@ async def update_project(
                     actor_id=fresh_access.user_id,
                     project_id=project.id,
                 )
+            await publish_access_changed(db, project_id=project.id)
             await db.commit()
         except Exception:
             await db.rollback()
@@ -256,6 +258,7 @@ async def archive_project(db: AsyncSession, access: ProjectAccess) -> Project:
     now = utc_now()
     project.archived_at = now
     project.updated_at = now
+    await publish_access_changed(db, project_id=project.id)
     try:
         await db.commit()
     except Exception:
@@ -275,6 +278,7 @@ async def restore_project(db: AsyncSession, access: ProjectAccess) -> Project:
         raise CompanyError("Проект не находится в архиве", status_code=409)
     project.archived_at = None
     project.updated_at = utc_now()
+    await publish_access_changed(db, project_id=project.id)
     try:
         await db.commit()
     except Exception:
@@ -302,6 +306,7 @@ async def delete_project(
             .where(Project.id == project.id)
             .execution_options(synchronize_session=False)
         )
+        await publish_access_changed(db, project_id=project.id)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -390,6 +395,7 @@ async def add_project_member(
     )
     db.add(project_member)
     try:
+        await publish_access_changed(db, project_id=project.id)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -444,6 +450,7 @@ async def remove_project_member(
             actor_id=fresh_access.user_id,
             project_id=project.id,
         )
+        await publish_access_changed(db, project_id=project.id)
         await db.commit()
     except Exception:
         await db.rollback()

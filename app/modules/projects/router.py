@@ -17,7 +17,7 @@ from app.core.web import (
 )
 from app.db.session import get_session
 from app.modules.auth.dependencies import ApiCsrf, CurrentUser
-from app.modules.boards.schemas import BoardResponse, BoardTaskSummary
+from app.modules.boards.schemas import BoardResponse
 from app.modules.boards.service import get_board_state
 from app.modules.companies.dependencies import require_permission
 from app.modules.companies.exceptions import PermissionDeniedError
@@ -55,24 +55,6 @@ PRIORITY_LABELS: dict[str, str] = {
 }
 
 
-def _task_page_item(task: BoardTaskSummary) -> dict[str, object]:
-    return {
-        "id": str(task.id),
-        "column_id": str(task.column_id),
-        "title": task.title,
-        "priority": task.priority,
-        "due_date": task.due_date.isoformat() if task.due_date is not None else None,
-        "assignee_member_id": (
-            str(task.assignee_member_id) if task.assignee_member_id is not None else None
-        ),
-        "assignee_label": task.assignee_label,
-        "position": task.position,
-        "version": task.version,
-        "completed_at": task.completed_at.isoformat() if task.completed_at is not None else None,
-        "archived_at": None,
-    }
-
-
 def _project_page_data(
     project,
     access: ProjectAccess,
@@ -91,30 +73,20 @@ def _project_page_data(
         "moveAll": access.can(Permission.TASK_MOVE.value),
         "moveAssigned": access.can(Permission.TASK_MOVE_ASSIGNED.value),
         "manageColumns": not project_archived and access.can(Permission.PROJECT_EDIT.value),
+        "editProject": access.can(Permission.PROJECT_EDIT.value),
+        "deleteProject": access.can(Permission.PROJECT_DELETE.value),
     }
-    columns: list[dict[str, object]] = []
-    if board is not None:
-        for column in board.columns:
-            columns.append(
-                {
-                    "id": str(column.id),
-                    "name": column.name,
-                    "position": column.position,
-                    "is_completed": column.is_completed,
-                    "tasks": [_task_page_item(task) for task in column.tasks],
-                }
-            )
     return {
         "projectId": str(project.id),
         "companyId": str(project.company_id),
         "projectName": project.name,
+        "projectVisibility": project.visibility,
         "boardId": str(board.id) if board is not None else None,
         "boardVersion": board.version if board is not None else None,
         "projectArchived": project_archived,
         "today": datetime.now(UTC).date().isoformat(),
         "currentMemberId": str(access.member_id),
         "permissions": permissions,
-        "columns": columns,
         "members": [
             {
                 "id": str(member.id),
