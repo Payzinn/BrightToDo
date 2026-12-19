@@ -411,6 +411,9 @@ jobs:
           postgres_password="$(python -c 'import secrets; print(secrets.token_hex(24))')"
           csrf_secret="$(python -c 'import secrets; print(secrets.token_hex(32))')"
           smoke_password="$(python -c 'import secrets; print("Smoke-" + secrets.token_urlsafe(18))')"
+          echo "::add-mask::${postgres_password}"
+          echo "::add-mask::${csrf_secret}"
+          echo "::add-mask::${smoke_password}"
           project="brighttodo-prod-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           app_image="brighttodo-prod-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}:local"
           work_dir="$RUNNER_TEMP/brighttodo-e07a-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -491,9 +494,9 @@ jobs:
           assert {"postgres_data", "caddy_data", "caddy_config"} <= set(config["volumes"])
           print("COMPOSE_STRUCTURE_OK")
           PY
-          docker run --rm -e DOMAIN=localhost -e ACME_EMAIL=ci@example.com \
+          docker run --rm --entrypoint /bin/sh -e DOMAIN=localhost -e ACME_EMAIL=ci@example.com \
             -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
-            caddy:2.11.9-alpine validate --config /etc/caddy/Caddyfile --adapter caddyfile
+            caddy:2.11.9-alpine -c 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile'
 
       - name: Build and inspect production image
         shell: bash
