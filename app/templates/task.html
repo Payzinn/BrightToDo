@@ -9,8 +9,6 @@
         <h1>{{ task.title }}</h1>
         <div class="meta-row">
             <span class="badge">Колонка: <strong>{{ current_column.name if current_column else "—" }}</strong></span>
-            <span class="badge">Позиция: {{ task.position }}</span>
-            <span class="badge">Версия: {{ task.version }}</span>
             {% if task.archived_at %}<span class="badge badge-warn">в архиве</span>{% endif %}
             {% if task.completed_at %}<span class="badge badge-success">завершена</span>{% endif %}
         </div>
@@ -37,30 +35,16 @@
 <div class="task-layout">
     <div class="task-main">
         <section class="card panel">
-            <h2>Описание</h2>
-            <dl class="details task-details">
-                <dt>Приоритет</dt>
-                <dd>
-                    <span class="priority-badge priority-{{ task.priority }}">
-                        {{ priority_labels.get(task.priority, task.priority) }}
-                    </span>
-                </dd>
-                <dt>Срок</dt>
-                <dd>{{ task.due_date.strftime("%d.%m.%Y") if task.due_date else "Не задан" }}</dd>
-                <dt>Исполнитель</dt>
-                <dd>{{ assignee_label or "Не назначен" }}</dd>
-                <dt>Завершена</dt>
-                <dd>{{ task.completed_at.strftime("%d.%m.%Y %H:%M UTC") if task.completed_at else "Нет" }}</dd>
-                <dt>Создана</dt>
-                <dd>{{ task.created_at.strftime("%d.%m.%Y %H:%M UTC") }}</dd>
-            </dl>
-            <div class="task-description">{{ task.description or "Описание не задано." }}</div>
+            <div class="section-header">
+                <h2>Описание</h2>
+            </div>
+            <p class="task-description">{{ task.description or "Описание не задано." }}</p>
         </section>
 
         {% if not project_archived %}
             {% if can_edit %}
-                <section class="card panel">
-                    <h2>Редактирование</h2>
+                <details class="card panel collapsible task-form-panel">
+                    <summary><h2>Редактировать задачу</h2></summary>
                     <form class="form" method="post" action="/tasks/{{ task.id }}/edit">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                         <input type="hidden" name="expected_task_version" value="{{ task.version }}">
@@ -91,17 +75,17 @@
                             <button class="button" type="submit">Сохранить задачу</button>
                         </div>
                     </form>
-                </section>
+                </details>
             {% endif %}
 
             {% if can_assign %}
-                <section class="card panel">
-                    <h2>Исполнитель</h2>
+                <details class="card panel collapsible task-form-panel">
+                    <summary><h2>Назначить исполнителя</h2></summary>
                     <form class="form form-inline-card" method="post" action="/tasks/{{ task.id }}/assign">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                         <input type="hidden" name="expected_task_version" value="{{ task.version }}">
                         <div class="field">
-                            <label for="assignee_member_id">Назначить исполнителя</label>
+                            <label for="assignee_member_id">Исполнитель</label>
                             <select id="assignee_member_id" name="assignee_member_id">
                                 <option value="">Не назначен</option>
                                 {% for member in company_members %}
@@ -113,13 +97,12 @@
                         </div>
                         <button class="button button-secondary" type="submit">Сохранить исполнителя</button>
                     </form>
-                </section>
+                </details>
             {% endif %}
 
             {% if can_move and not task.archived_at %}
-                <section class="card panel">
-                    <h2>Перемещение</h2>
-                    <p class="muted">Альтернативный способ изменить колонку и позицию задачи без перетаскивания.</p>
+                <details class="card panel collapsible task-form-panel">
+                    <summary><h2>Переместить</h2></summary>
                     <form class="form form-inline-card" method="post" action="/tasks/{{ task.id }}/move">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                         <input type="hidden" name="expected_task_version" value="{{ task.version }}">
@@ -133,17 +116,17 @@
                             </select>
                         </div>
                         <div class="field field-narrow">
-                            <label for="target_position">Позиция (с нуля)</label>
+                            <label for="target_position">Позиция (с 0)</label>
                             <input id="target_position" name="target_position" type="number" min="0" value="{{ task.position }}" required>
                         </div>
                         <button class="button button-secondary" type="submit">Переместить</button>
                     </form>
-                </section>
+                </details>
             {% endif %}
         {% endif %}
 
         {% if can_edit and not project_archived %}
-            <section class="card panel">
+            <section class="card panel task-archive-panel">
                 <h2>Архив задачи</h2>
                 {% if task.archived_at %}
                     <form method="post" action="/tasks/{{ task.id }}/restore">
@@ -162,8 +145,8 @@
         {% endif %}
 
         {% if can_delete and not project_archived %}
-            <section class="card panel panel-danger">
-                <h2>Удаление задачи</h2>
+            <details class="card panel danger-zone collapsible task-form-panel">
+                <summary><h2>Удалить задачу</h2></summary>
                 <form class="form" method="post" action="/tasks/{{ task.id }}/delete">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                     <input type="hidden" name="expected_task_version" value="{{ task.version }}">
@@ -175,16 +158,61 @@
                         <button class="button button-danger" type="submit">Удалить задачу</button>
                     </div>
                 </form>
-            </section>
+            </details>
         {% endif %}
     </div>
 
     <aside class="task-aside">
+        <section class="card panel">
+            <h2>Свойства</h2>
+            <div class="task-properties">
+                <div class="property-row">
+                    <span class="property-label">Колонка</span>
+                    <span class="property-value">{{ current_column.name if current_column else "—" }}</span>
+                </div>
+                <div class="property-row">
+                    <span class="property-label">Статус</span>
+                    <span class="property-value">
+                        {% if task.archived_at %}В архиве{% elif task.completed_at %}Завершена{% else %}В работе{% endif %}
+                    </span>
+                </div>
+                <div class="property-row">
+                    <span class="property-label">Исполнитель</span>
+                    <span class="property-value">{{ assignee_label or "Не назначен" }}</span>
+                </div>
+                <div class="property-row">
+                    <span class="property-label">Приоритет</span>
+                    <span class="property-value">
+                        <span class="priority-badge priority-{{ task.priority }}">{{ priority_labels.get(task.priority, task.priority) }}</span>
+                    </span>
+                </div>
+                <div class="property-row">
+                    <span class="property-label">Срок</span>
+                    <span class="property-value">{{ task.due_date.strftime("%d.%m.%Y") if task.due_date else "Не задан" }}</span>
+                </div>
+                <div class="property-row">
+                    <span class="property-label">Автор</span>
+                    <span class="property-value">{{ creator_label or "—" }}</span>
+                </div>
+                <div class="property-row">
+                    <span class="property-label">Создана</span>
+                    <span class="property-value">{{ task.created_at.strftime("%d.%m.%Y %H:%M UTC") }}</span>
+                </div>
+                <div class="property-row">
+                    <span class="property-label">Завершена</span>
+                    <span class="property-value">{{ task.completed_at.strftime("%d.%m.%Y %H:%M UTC") if task.completed_at else "Нет" }}</span>
+                </div>
+            </div>
+        </section>
+
         <section class="card panel" id="history">
-            <h2>История изменений</h2>
-            {% if history.items %}
+            <div class="section-header">
+                <h2>История изменений</h2>
+            </div>
+            {% if history_entries %}
                 <ul class="history-list">
-                    {% for event in history.items %}
+                    {% for entry in history_entries %}
+                        {% set event = entry.event %}
                         <li class="history-item">
                             <div class="history-dot" aria-hidden="true"></div>
                             <div>
@@ -193,10 +221,10 @@
                                     {{ event.created_at.strftime("%d.%m.%Y %H:%M UTC") }}
                                     · {{ event.actor_label or "Система" }}
                                 </div>
-                                {% if event.changes %}
+                                {% if entry.changes %}
                                     <div class="history-changes">
-                                        {% for key, value in event.changes.items() %}
-                                            <span class="history-change">{{ change_labels.get(key, key) }}: {{ value }}</span>
+                                        {% for label, value in entry.changes %}
+                                            <span class="history-change">{{ label }}: {{ value }}</span>
                                         {% endfor %}
                                     </div>
                                 {% endif %}

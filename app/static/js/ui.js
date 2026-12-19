@@ -117,16 +117,28 @@ export function trapFocusWithin(container, event) {
     }
 }
 
+export function syncBodyScrollLock() {
+    const hasOpenDialog = Boolean(document.querySelector("dialog[open]"));
+    document.body.classList.toggle("modal-open", hasOpenDialog);
+}
+
+const dialogCloseBound = new WeakSet();
+
 export function openDialog(dialog, { focus = null } = {}) {
     if (!dialog || dialog.open) {
         return;
     }
     dialog._previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!dialogCloseBound.has(dialog)) {
+        dialogCloseBound.add(dialog);
+        dialog.addEventListener("close", syncBodyScrollLock);
+    }
     if (typeof dialog.showModal === "function") {
         dialog.showModal();
     } else {
         dialog.setAttribute("open", "");
     }
+    syncBodyScrollLock();
     const target =
         focus ||
         dialog.querySelector("[autofocus]") ||
@@ -152,6 +164,7 @@ export function closeDialog(dialog) {
         dialog.removeAttribute("open");
     }
     dialog._previousFocus = null;
+    syncBodyScrollLock();
     if (previous instanceof HTMLElement && previous.isConnected) {
         window.requestAnimationFrame(() => previous.focus());
     }
@@ -231,10 +244,15 @@ export function confirmDialog({
                 return;
             }
             settled = true;
+            const previous = dialog._previousFocus;
             if (dialog.open) {
                 dialog.close();
             }
             dialog.remove();
+            syncBodyScrollLock();
+            if (previous instanceof HTMLElement && previous.isConnected) {
+                window.requestAnimationFrame(() => previous.focus());
+            }
             resolve(result);
         };
         cancelButton.addEventListener("click", () => finish(false));
@@ -311,14 +329,13 @@ function renderLazyCompanySwitcher(container, companies) {
             const link = document.createElement("a");
             link.className = "company-option";
             link.href = `/companies/${encodeURIComponent(company.id)}`;
+            link.title = company.name;
             const optionName = document.createElement("span");
             optionName.className = "company-option-name";
             optionName.textContent = company.name;
             const meta = document.createElement("span");
             meta.className = "company-option-meta";
-            meta.textContent = company.is_owner
-                ? `${company.role_name} · владелец`
-                : company.role_name;
+            meta.textContent = company.role_name;
             link.append(optionName, meta);
             item.append(link);
             list.append(item);
@@ -495,6 +512,214 @@ export function initCopyButtons() {
     }
 }
 
+export function initFloatingMenus() {
+    const positionCardMenu = (details) => {
+        const summary = details.querySelector(":scope > summary");
+        const popover = details.querySelector(":scope > .menu-popover");
+        if (!summary || !popover) {
+            return;
+        }
+        if (!details.classList.contains("card-menu")) {
+            return;
+        }
+        const rect = summary.getBoundingClientRect();
+        popover.style.position = "fixed";
+        popover.style.right = "auto";
+        popover.style.left = "0px";
+        popover.style.top = "0px";
+        const popRect = popover.getBoundingClientRect();
+        const width = popRect.width || 204;
+        const height = popRect.height || 200;
+        let left = rect.right - width;
+        left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
+        let top = rect.bottom + 4;
+        if (top + height > window.innerHeight - 8) {
+            top = Math.max(8, rect.top - height - 4);
+        }
+        popover.style.left = `${left}px`;
+        popover.style.top = `${top}px`;
+    };
+
+    document.addEventListener(
+        "toggle",
+        (event) => {
+            const details = event.target;
+            if (!(details instanceof HTMLDetailsElement) || !details.classList.contains("menu")) {
+                return;
+            }
+            if (details.open) {
+                if (details.classList.contains("card-menu")) {
+                    window.requestAnimationFrame(() => {
+                        if (details.open) {
+                            positionCardMenu(details);
+                        }
+                    });
+                }
+            } else {
+                const popover = details.querySelector(":scope > .menu-popover");
+                if (popover instanceof HTMLElement) {
+                    popover.style.position = "";
+                    popover.style.left = "";
+                    popover.style.top = "";
+                    popover.style.right = "";
+                }
+            }
+        },
+        true,
+    );
+
+    const closeMenus = (except = null) => {
+        for (const details of document.querySelectorAll("details.menu[open]")) {
+            if (details !== except) {
+                details.removeAttribute("open");
+            }
+        }
+    };
+
+    document.addEventListener("click", (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const currentMenu = target ? target.closest("details.menu") : null;
+        if (target && target.closest("summary")) {
+            closeMenus(currentMenu);
+            return;
+        }
+        closeMenus(currentMenu);
+    });
+
+    document.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || document.querySelector("dialog[open]")) {
+            return;
+        }
+        for (const details of document.querySelectorAll("details.menu[open]")) {
+            details.removeAttribute("open");
+        }
+    });
+
+    const closeCardMenus = () => {
+        for (const details of document.querySelectorAll("details.card-menu[open]")) {
+            details.removeAttribute("open");
+        }
+    };
+    document.addEventListener("scroll", closeCardMenus, true);
+    window.addEventListener("resize", closeCardMenus);
+}
+
+export function initProjectDialogs() {
+    const source = document.querySelector("[data-project-admin-source]");
+    const settingsContent = document.querySelector("[data-project-settings-content]");
+    const membersContent = document.querySelector("[data-project-members-content]");
+    if (source) {
+        if (settingsContent) {
+            for (const id of [
+                "#project-settings-section",
+                "#project-restore-section",
+                "#project-delete-section",
+            ]) {
+                const section = source.querySelector(id);
+                if (section) {
+                    settingsContent.append(section);
+                }
+            }
+        }
+        if (membersContent) {
+            const membersSection = source.querySelector("#project-members-section");
+            if (membersSection) {
+                membersContent.append(membersSection);
+            }
+        }
+        if (source.childElementCount === 0) {
+            source.remove();
+        }
+    }
+
+    const dialogs = {
+        info: document.getElementById("project-info-dialog"),
+        settings: document.getElementById("project-settings-dialog"),
+        members: document.getElementById("project-members-dialog"),
+    };
+
+    for (const dialog of Object.values(dialogs)) {
+        if (!dialog) {
+            continue;
+        }
+        bindModal(dialog, { onRequestClose: () => closeDialog(dialog) });
+        for (const button of dialog.querySelectorAll("[data-dialog-close]")) {
+            button.addEventListener("click", () => closeDialog(dialog));
+        }
+    }
+
+    const projectMenuSummary = document.querySelector(".project-menu > summary");
+
+    const openTargetDialog = (dialog, { focus = null } = {}) => {
+        if (!dialog) {
+            return;
+        }
+        if (projectMenuSummary instanceof HTMLElement) {
+            projectMenuSummary.focus({ preventScroll: true });
+        }
+        openDialog(dialog, { focus });
+    };
+
+    document.addEventListener("click", (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        if (!target) {
+            return;
+        }
+        const infoTrigger = target.closest("[data-open-project-info]");
+        if (infoTrigger) {
+            event.preventDefault();
+            for (const details of document.querySelectorAll("details.menu[open]")) {
+                details.removeAttribute("open");
+            }
+            openTargetDialog(dialogs.info, {
+                focus: dialogs.info?.querySelector("[data-dialog-close]"),
+            });
+            return;
+        }
+        const settingsTrigger = target.closest("[data-open-project-settings]");
+        if (settingsTrigger) {
+            event.preventDefault();
+            for (const details of document.querySelectorAll("details.menu[open]")) {
+                details.removeAttribute("open");
+            }
+            const focusDanger = settingsTrigger.hasAttribute("data-focus-danger");
+            const dialog = dialogs.settings;
+            let focusTarget = null;
+            if (dialog) {
+                focusTarget = focusDanger
+                    ? dialog.querySelector(".danger-zone input:not([type='hidden'])") ||
+                      dialog.querySelector(".danger-zone .button")
+                    : dialog.querySelector(
+                          ".modal-body input:not([type='hidden']), .modal-body select, .modal-body textarea",
+                      ) || dialog.querySelector("[data-dialog-close]");
+            }
+            openTargetDialog(dialog, { focus: focusTarget });
+            if (focusDanger && dialog) {
+                window.requestAnimationFrame(() => {
+                    const dangerZone = dialog.querySelector(".danger-zone");
+                    if (dangerZone) {
+                        dangerZone.classList.add("is-highlighted");
+                        dangerZone.scrollIntoView({ block: "center" });
+                    }
+                });
+            }
+            return;
+        }
+        const membersTrigger = target.closest("[data-open-project-members]");
+        if (membersTrigger) {
+            event.preventDefault();
+            for (const details of document.querySelectorAll("details.menu[open]")) {
+                details.removeAttribute("open");
+            }
+            openTargetDialog(dialogs.members, {
+                focus:
+                    dialogs.members?.querySelector(".modal-body select") ||
+                    dialogs.members?.querySelector("[data-dialog-close]"),
+            });
+        }
+    });
+}
+
 export function localTodayIso() {
     const now = new Date();
     const year = now.getFullYear();
@@ -523,12 +748,12 @@ export function formatDateTime(isoDateTime) {
     if (Number.isNaN(date.getTime())) {
         return isoDateTime;
     }
-    const day = String(date.getDate()).padStart(2, "0");
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-    const year = date.getFullYear();
-    const hours = String(date.getHours()).padStart(2, "0");
-    const minutes = String(date.getMinutes()).padStart(2, "0");
-    return `${day}.${month}.${year} ${hours}:${minutes}`;
+    const day = String(date.getUTCDate()).padStart(2, "0");
+    const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+    const year = date.getUTCFullYear();
+    const hours = String(date.getUTCHours()).padStart(2, "0");
+    const minutes = String(date.getUTCMinutes()).padStart(2, "0");
+    return `${day}.${month}.${year} ${hours}:${minutes} UTC`;
 }
 
 export function isHtmlElement(value) {

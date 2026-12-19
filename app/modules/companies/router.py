@@ -278,16 +278,60 @@ async def company_page(
     members_page: int = 1,
     invitations_page: int = 1,
 ) -> Response:
+    allowed_sections = {"overview", "projects", "members", "roles", "invitations", "settings"}
+    section_raw = request.query_params.get("section")
+    if section_raw in allowed_sections:
+        section = section_raw
+    elif any(request.query_params.get(key) == "1" for key in ("updated", "ownership_transferred")):
+        section = "settings"
+    elif any(request.query_params.get(key) == "1" for key in ("member_updated", "member_removed")):
+        section = "members"
+    elif any(
+        request.query_params.get(key) == "1"
+        for key in ("role_created", "role_updated", "role_deleted")
+    ):
+        section = "roles"
+    elif any(
+        request.query_params.get(key) == "1" for key in ("invitation_created", "invitation_revoked")
+    ):
+        section = "invitations"
+    elif "members_page" in request.query_params and "invitations_page" not in request.query_params:
+        section = "members"
+    elif "invitations_page" in request.query_params and "members_page" not in request.query_params:
+        section = "invitations"
+    else:
+        section = "overview"
+
     can_view_members = access.can(Permission.MEMBER_VIEW.value)
     can_assign_role = access.can(Permission.MEMBER_ASSIGN_ROLE.value)
     can_remove_member = access.can(Permission.MEMBER_REMOVE.value)
-    can_assign_roles = can_assign_role or access.can(Permission.MEMBER_INVITE.value)
     can_view_roles = access.can(Permission.ROLE_VIEW.value)
-    needs_roles = can_view_roles or can_assign_roles
+    can_invite = access.can(Permission.MEMBER_INVITE.value)
+    can_edit_company = access.can(Permission.COMPANY_EDIT.value)
+    can_view_projects = access.can(Permission.PROJECT_VIEW.value)
+    can_create_project = access.can(Permission.PROJECT_CREATE.value)
 
+    if section == "members" and not can_view_members:
+        raise PermissionDeniedError()
+    if section == "roles" and not can_view_roles:
+        raise PermissionDeniedError()
+    if section == "invitations" and not can_invite:
+        raise PermissionDeniedError()
+    if section == "settings" and not can_edit_company:
+        raise PermissionDeniedError()
+    if section == "projects" and not (can_view_projects or can_create_project):
+        raise PermissionDeniedError()
+
+    needs_roles = (
+        (section == "roles" and can_view_roles)
+        or (section == "members" and can_assign_role)
+        or (section == "invitations" and can_invite)
+    )
     roles = await list_company_roles(db, access.company.id) if needs_roles else []
     members = (
-        await list_company_members(db, access, page=members_page) if can_view_members else None
+        await list_company_members(db, access, page=members_page, page_size=20)
+        if section == "members"
+        else None
     )
     invitations = (
         await list_company_invitations(
@@ -295,9 +339,13 @@ async def company_page(
             access.company.id,
             page=invitations_page,
         )
-        if access.can(Permission.MEMBER_INVITE.value)
+        if section == "invitations"
         else None
     )
+    transfer_members: list[object] = []
+    if section == "settings" and access.is_owner:
+        transfer_page = await list_company_members(db, access, page=1, page_size=200)
+        transfer_members = list(transfer_page.items)
     assignable_roles = [
         role for role in roles if _role_assignable(access, role.permissions, role.system_key)
     ]
@@ -309,7 +357,7 @@ async def company_page(
 
     created_invitation_link: str | None = None
     created_token = request.cookies.get(CREATED_INVITATION_COOKIE_NAME)
-    if created_token:
+    if section == "invitations" and created_token:
         try:
             details = await get_invitation_details(db, created_token)
         except CompanyError:
@@ -328,15 +376,23 @@ async def company_page(
     )
     from app.modules.projects.service import list_accessible_projects
 
-    can_view_projects = access.can(Permission.PROJECT_VIEW.value)
-    can_create_project = access.can(Permission.PROJECT_CREATE.value)
-    projects = await list_accessible_projects(db, access) if can_view_projects else []
+    projects = (
+        await list_accessible_projects(db, access)
+        if section in ("overview", "projects") and can_view_projects
+        else []
+    )
+    if section in ("overview", "projects"):
+        nav_projects = projects
+    elif can_view_projects:
+        nav_projects = await list_accessible_projects(db, access)
+    else:
+        nav_projects = []
     nav_context = await build_sidebar_context(
         db,
         current_user,
         company_access=access,
-        projects=projects,
-        active="company",
+        projects=nav_projects,
+        active=f"company-{section}",
     )
     response = _render_page(
         request,
@@ -345,12 +401,14 @@ async def company_page(
             "current_user": current_user,
             "access": access,
             "company": access.company,
+            "section": section,
             "projects": projects,
             "can_view_projects": can_view_projects,
             "can_create_project": can_create_project,
             "roles": roles,
             "members_page": members,
             "invitations_page": invitations,
+            "transfer_members": transfer_members,
             "assignable_roles": assignable_roles,
             "manageable_member_ids": manageable_member_ids,
             "can_view_members": can_view_members,
@@ -360,14 +418,14 @@ async def company_page(
             "can_create_role": access.can(Permission.ROLE_CREATE.value),
             "can_edit_role": access.can(Permission.ROLE_EDIT.value),
             "can_delete_role": access.can(Permission.ROLE_DELETE.value),
-            "can_edit_company": access.can(Permission.COMPANY_EDIT.value),
-            "can_invite": access.can(Permission.MEMBER_INVITE.value),
+            "can_edit_company": can_edit_company,
+            "can_invite": can_invite,
             "success_message": success_message,
             "created_invitation_link": created_invitation_link,
             **nav_context,
         },
     )
-    if created_token:
+    if created_token and section == "invitations":
         _delete_cookie(response, CREATED_INVITATION_COOKIE_NAME)
     return response
 

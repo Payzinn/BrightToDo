@@ -1,4 +1,8 @@
 {% set can_move_task = (not project.archived_at) and (page_data.permissions.moveAll or (page_data.permissions.moveAssigned and task.assignee_member_id and (task.assignee_member_id|string) == page_data.currentMemberId)) %}
+{% set can_edit_task = page_data.permissions.editTask and not project.archived_at %}
+{% set can_assign_task = page_data.permissions.assignTask and not project.archived_at %}
+{% set assignee_parts = (task.assignee_label or "").split() %}
+{% set assignee_initials = ((assignee_parts[0][:1] if assignee_parts|length > 0 else "") ~ (assignee_parts[1][:1] if assignee_parts|length > 1 else ""))|upper %}
 <article
     class="task-card priority-border-{{ task.priority }}{% if task.completed_at %} is-completed{% endif %}"
     data-task-id="{{ task.id }}"
@@ -14,40 +18,64 @@
 >
     <div class="task-card-top">
         <span class="priority-badge priority-{{ task.priority }}">{{ priority_labels.get(task.priority, task.priority) }}</span>
-        {% if can_move_task %}
-            <span class="drag-grip" data-drag-handle aria-hidden="true" title="Перетащить задачу">
-                <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" focusable="false">
-                    <circle cx="7" cy="5" r="1.5" fill="currentColor"/><circle cx="13" cy="5" r="1.5" fill="currentColor"/>
-                    <circle cx="7" cy="10" r="1.5" fill="currentColor"/><circle cx="13" cy="10" r="1.5" fill="currentColor"/>
-                    <circle cx="7" cy="15" r="1.5" fill="currentColor"/><circle cx="13" cy="15" r="1.5" fill="currentColor"/>
-                </svg>
-            </span>
-        {% endif %}
+        <div class="task-card-controls">
+            {% if can_move_task %}
+                <span class="drag-grip" data-drag-handle role="img" aria-label="Перетащить задачу «{{ task.title }}»" title="Перетащить задачу">
+                    <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" focusable="false">
+                        <circle cx="7" cy="5" r="1.5" fill="currentColor"/><circle cx="13" cy="5" r="1.5" fill="currentColor"/>
+                        <circle cx="7" cy="10" r="1.5" fill="currentColor"/><circle cx="13" cy="10" r="1.5" fill="currentColor"/>
+                        <circle cx="7" cy="15" r="1.5" fill="currentColor"/><circle cx="13" cy="15" r="1.5" fill="currentColor"/>
+                    </svg>
+                </span>
+            {% endif %}
+            <details class="menu card-menu">
+                <summary class="icon-button card-menu-toggle" aria-label="Действия задачи «{{ task.title }}»" title="Действия задачи">⋯</summary>
+                <div class="menu-popover card-menu-popover" role="menu">
+                    <button type="button" class="menu-item" role="menuitem" data-task-open>Открыть</button>
+                    {% if can_edit_task %}
+                        <button type="button" class="menu-item" role="menuitem" data-task-edit>Редактировать</button>
+                    {% endif %}
+                    {% if can_move_task %}
+                        <button type="button" class="menu-item" role="menuitem" data-task-move>Переместить…</button>
+                    {% endif %}
+                    {% if can_assign_task %}
+                        <button type="button" class="menu-item" role="menuitem" data-task-assign>Назначить исполнителя</button>
+                    {% endif %}
+                    {% if can_edit_task %}
+                        <button type="button" class="menu-item menu-item-danger" role="menuitem" data-task-archive>В архив</button>
+                    {% endif %}
+                </div>
+            </details>
+        </div>
     </div>
-    <a class="task-card-title" href="/tasks/{{ task.id }}" data-task-open-link>{{ task.title }}</a>
+    <a class="task-card-title" href="/tasks/{{ task.id }}" data-task-open-link title="{{ task.title }}">{{ task.title }}</a>
     <div class="task-card-meta">
         {% if task.due_date %}
-            <span class="task-due" data-task-due>
-                <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" focusable="false">
+            <span class="task-due{% if not task.completed_at and task.due_date.isoformat() < page_data.today %} is-overdue{% endif %}" data-task-due>
+                <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" focusable="false">
                     <path d="M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
-                <span data-task-due-label>{{ task.due_date.strftime("%d.%m.%Y") }}</span>
+                <span data-task-due-label>{% if not task.completed_at and task.due_date.isoformat() < page_data.today %}Просрочено · {% endif %}{{ task.due_date.strftime("%d.%m.%Y") }}</span>
             </span>
         {% endif %}
-        <span class="assignee-chip">
-            <span class="assignee-avatar" aria-hidden="true">{{ (task.assignee_label or "—")[:1]|upper }}</span>
-            <span class="assignee-name">{{ task.assignee_label or "Без исполнителя" }}</span>
-        </span>
-        {% if task.completed_at %}<span class="badge badge-success">завершена</span>{% endif %}
-    </div>
-    {% if can_move_task %}
-        <div class="task-card-footer">
-            <button type="button" class="card-action" data-task-move>
-                <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">
-                    <path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        {% if task.assignee_label %}
+            <span class="assignee-chip" title="{{ task.assignee_label }}">
+                <span class="assignee-avatar" aria-hidden="true">{{ assignee_initials }}</span>
+                <span class="assignee-name">{{ task.assignee_label }}</span>
+            </span>
+        {% else %}
+            <span class="assignee-chip assignee-empty" title="Без исполнителя">
+                <span class="assignee-avatar" aria-hidden="true">–</span>
+                <span class="assignee-name">Без исполнителя</span>
+            </span>
+        {% endif %}
+        {% if task.completed_at %}
+            <span class="status-chip status-done">
+                <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" focusable="false">
+                    <path d="M20 6L9 17l-5-5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
-                Переместить
-            </button>
-        </div>
-    {% endif %}
+                Завершена
+            </span>
+        {% endif %}
+    </div>
 </article>

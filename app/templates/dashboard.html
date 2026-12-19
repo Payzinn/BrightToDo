@@ -3,11 +3,11 @@
 {% block title %}Личный кабинет — BrightToDo{% endblock %}
 
 {% block content %}
-<div class="page-header">
+<div class="page-header dashboard-header">
     <div>
         <p class="eyebrow">Личный кабинет</p>
         <h1>Здравствуйте, {{ current_user.display_name or "пользователь" }}!</h1>
-        <p class="lead">Здесь собраны ваши компании и профиль. Выберите компанию, чтобы перейти к проектам и задачам.</p>
+        <p class="lead">Выберите компанию, чтобы перейти к проектам и задачам.</p>
     </div>
     <div class="page-header-actions">
         <a class="button" href="/companies/new">+ Создать компанию</a>
@@ -28,36 +28,33 @@
     </div>
 {% endif %}
 
-<div class="dashboard-grid">
-    <section class="card panel dashboard-companies">
+<div class="dashboard-layout">
+    <section class="dashboard-companies" aria-labelledby="companies-title">
         <div class="section-header">
             <div>
-                <h2>Компании</h2>
+                <h2 id="companies-title">Компании</h2>
                 <p class="muted">Всего компаний: {{ companies|length }}</p>
             </div>
-            <a class="button button-secondary button-small" href="/companies/new">Создать компанию</a>
         </div>
         {% if companies %}
             <ul class="company-grid">
                 {% for company in companies %}
-                    <li class="company-card">
-                        <div class="company-card-head">
-                            <span class="company-avatar company-avatar-large" aria-hidden="true">{{ company.name[:1]|upper }}</span>
-                            <div class="company-card-title">
-                                <h3>{{ company.name }}</h3>
-                                <p class="muted">
-                                    Роль: {{ company.role_name }}{% if company.is_owner %} · владелец{% endif %}
-                                </p>
-                            </div>
-                        </div>
-                        <a class="button button-secondary button-small" href="/companies/{{ company.id }}">
-                            Открыть
+                    <li>
+                        <a class="company-card company-card-link" href="/companies/{{ company.id }}">
+                            <span class="company-card-head">
+                                <span class="company-avatar company-avatar-large" aria-hidden="true">{{ company.name[:1]|upper }}</span>
+                                <span class="company-card-title">
+                                    <span class="company-card-name">{{ company.name }}</span>
+                                    <span class="company-role-label">{{ company.role_name }}</span>
+                                </span>
+                            </span>
+                            <span class="company-card-arrow" aria-hidden="true">→</span>
                         </a>
                     </li>
                 {% endfor %}
             </ul>
         {% else %}
-            <div class="empty-state">
+            <div class="card panel empty-state">
                 <div class="empty-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false">
                         <path d="M4 21V8l8-5 8 5v13M9 21v-6h6v6M8 11h.01M12 11h.01M16 11h.01M8 14h.01M16 14h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -65,36 +62,39 @@
                 </div>
                 <h3>Компаний пока нет</h3>
                 <p class="muted">Вы пока не состоите ни в одной компании. Создайте первую компанию, чтобы пригласить участников и завести проекты.</p>
-                <a class="button" href="/companies/new">Создать компанию</a>
             </div>
         {% endif %}
     </section>
 
-    <section class="card panel dashboard-profile">
-        <h2>Профиль</h2>
-        <dl class="details">
-            <dt>Отображаемое имя</dt>
-            <dd>{{ current_user.display_name or "Не указано" }}</dd>
-            <dt>Email</dt>
-            <dd>{{ current_user.email }}</dd>
-        </dl>
-        <form class="form form-compact" method="post" action="/dashboard/profile">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <div class="field">
-                <label for="display_name">Изменить имя</label>
-                <input
-                    id="display_name"
-                    name="display_name"
-                    type="text"
-                    maxlength="50"
-                    autocomplete="name"
-                    value="{{ display_name_value }}"
-                    placeholder="Как вас показывать другим участникам"
-                    required
-                >
+    <aside class="dashboard-profile card panel">
+        <div class="profile-summary">
+            <div>
+                <h2>Профиль</h2>
+                <p class="profile-name">{{ current_user.display_name or "Имя не указано" }}</p>
+                <p class="muted profile-email">{{ current_user.email }}</p>
             </div>
-            <button class="button" type="submit">Сохранить имя</button>
-        </form>
-    </section>
+            <span class="avatar" aria-hidden="true">{{ (current_user.display_name or current_user.email or "П")[:1]|upper }}</span>
+        </div>
+        <details class="profile-editor" {% if errors %}open{% endif %}>
+            <summary class="button button-secondary button-small profile-edit-toggle">Редактировать</summary>
+            <form class="form form-compact" method="post" action="/dashboard/profile">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <div class="field">
+                    <label for="display_name">Изменить имя</label>
+                    <input
+                        id="display_name"
+                        name="display_name"
+                        type="text"
+                        maxlength="50"
+                        autocomplete="name"
+                        value="{{ display_name_value }}"
+                        placeholder="Как вас показывать другим участникам"
+                        required
+                    >
+                </div>
+                <button class="button" type="submit">Сохранить имя</button>
+            </form>
+        </details>
+    </aside>
 </div>
 {% endblock %}

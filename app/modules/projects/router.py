@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Query, Request, Response, status
@@ -110,12 +111,14 @@ def _project_page_data(
         "boardId": str(board.id) if board is not None else None,
         "boardVersion": board.version if board is not None else None,
         "projectArchived": project_archived,
+        "today": datetime.now(UTC).date().isoformat(),
         "currentMemberId": str(access.member_id),
         "permissions": permissions,
         "columns": columns,
         "members": [
             {
                 "id": str(member.id),
+                "userId": str(member.user_id),
                 "label": member.display_label,
                 "roleName": member.role_name,
                 "isSelf": member.is_self,

@@ -20,13 +20,18 @@ const ICON_GRIP = `
 </svg>`;
 
 const ICON_CALENDAR = `
-<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" focusable="false">
+<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" focusable="false">
     <path d="M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`;
 
-const ICON_ARROW_RIGHT = `
-<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">
-    <path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+const ICON_CHECK = `
+<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" focusable="false">
+    <path d="M20 6L9 17l-5-5" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;
+
+const ICON_COMPLETED_COLUMN = `
+<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false">
+    <path d="M22 11.08V12a10 10 0 11-5.93-9.14M22 4L12 14.01l-3-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`;
 
 function createElement(tag, className, text) {
@@ -53,6 +58,17 @@ function redirectToLogin() {
     }, 700);
 }
 
+function initialsFor(label) {
+    const parts = String(label || "").trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) {
+        return "–";
+    }
+    return parts
+        .slice(0, 2)
+        .map((part) => part.slice(0, 1).toLocaleUpperCase("ru-RU"))
+        .join("");
+}
+
 export function initProjectBoard() {
     const dataElement = document.getElementById("project-board-data");
     if (!dataElement) {
@@ -69,9 +85,8 @@ export function initProjectBoard() {
     }
     const boardEl = document.querySelector("[data-board]");
     const scrollEl = document.querySelector("[data-board-scroll]");
-    const versionLabel = document.querySelector("[data-board-version-label]");
-    const boardPanel = boardEl ? boardEl.closest(".board-panel") : null;
-    const toolbar = boardPanel ? boardPanel.querySelector(".board-toolbar") : null;
+    const workspace = document.querySelector("[data-project-workspace]") || boardEl?.parentElement;
+    const toolbar = workspace ? workspace.querySelector(".board-toolbar") : null;
     if (!boardEl || !scrollEl) {
         return;
     }
@@ -107,7 +122,8 @@ export function initProjectBoard() {
 
     const findColumn = (columnId) => state.columns.find((column) => column.id === columnId) || null;
 
-    const findColumnIndex = (columnId) => state.columns.findIndex((column) => column.id === columnId);
+    const findColumnIndex = (columnId) =>
+        state.columns.findIndex((column) => column.id === columnId);
 
     const memberLabel = (memberId) => {
         if (!memberId) {
@@ -118,8 +134,11 @@ export function initProjectBoard() {
     };
 
     const canCreateTask = () => Boolean(state.permissions.createTask && !state.projectArchived);
-
-    const canManageColumns = () => Boolean(state.permissions.manageColumns && !state.projectArchived);
+    const canManageColumns = () =>
+        Boolean(state.permissions.manageColumns && !state.projectArchived);
+    const canEditTask = () => Boolean(state.permissions.editTask && !state.projectArchived);
+    const canAssignTask = () =>
+        Boolean(state.permissions.assignTask && !state.projectArchived);
 
     const canDragTask = (task) => {
         if (!task || state.projectArchived || task.archived_at) {
@@ -161,6 +180,8 @@ export function initProjectBoard() {
     const createTaskCard = (task, column) => {
         const todayIso = localTodayIso();
         const canDrag = canDragTask(task);
+        const editable = canEditTask();
+        const assignable = canAssignTask();
         const overdue = isTaskOverdue(task, todayIso);
         const classes = [
             "task-card",
@@ -190,19 +211,56 @@ export function initProjectBoard() {
                 state.priorityLabels[task.priority] || task.priority || "Обычный",
             ),
         );
+        const controls = createElement("div", "task-card-controls");
         if (canDrag) {
             const grip = createElement("span", "drag-grip");
             grip.dataset.dragHandle = "";
-            grip.setAttribute("aria-hidden", "true");
+            grip.setAttribute("role", "img");
+            grip.setAttribute("aria-label", `Перетащить задачу «${task.title}»`);
             grip.title = "Перетащить задачу";
             grip.append(iconFromHtml(ICON_GRIP));
-            top.append(grip);
+            controls.append(grip);
         }
+
+        const menu = createElement("details", "menu card-menu");
+        const summary = createElement("summary", "icon-button card-menu-toggle", "⋯");
+        summary.setAttribute("aria-label", `Действия задачи «${task.title}»`);
+        summary.title = "Действия задачи";
+        const popover = createElement("div", "menu-popover card-menu-popover");
+        popover.setAttribute("role", "menu");
+        const addItem = (label, attr, { danger = false } = {}) => {
+            const button = createElement(
+                "button",
+                `menu-item${danger ? " menu-item-danger" : ""}`,
+                label,
+            );
+            button.type = "button";
+            button.setAttribute("role", "menuitem");
+            button.dataset[attr] = "";
+            popover.append(button);
+        };
+        addItem("Открыть", "taskOpen");
+        if (editable) {
+            addItem("Редактировать", "taskEdit");
+        }
+        if (canDrag) {
+            addItem("Переместить…", "taskMove");
+        }
+        if (assignable) {
+            addItem("Назначить исполнителя", "taskAssign");
+        }
+        if (editable) {
+            addItem("В архив", "taskArchive", { danger: true });
+        }
+        menu.append(summary, popover);
+        controls.append(menu);
+        top.append(controls);
         card.append(top);
 
         const titleLink = createElement("a", "task-card-title", task.title);
         titleLink.href = `/tasks/${encodeURIComponent(task.id)}`;
         titleLink.dataset.taskOpenLink = "";
+        titleLink.title = task.title;
         card.append(titleLink);
 
         const meta = createElement("div", "task-card-meta");
@@ -212,37 +270,34 @@ export function initProjectBoard() {
             due.append(iconFromHtml(ICON_CALENDAR));
             const label = overdue
                 ? `Просрочено · ${formatShortDate(task.due_date)}`
-                : `до ${formatShortDate(task.due_date)}`;
+                : formatShortDate(task.due_date);
             const dueLabel = createElement("span", "", label);
             dueLabel.dataset.taskDueLabel = "";
             due.append(dueLabel);
             meta.append(due);
         }
-        const assignee = createElement("span", "assignee-chip");
-        const avatarText = (task.assignee_label || "—").slice(0, 1).toUpperCase();
-        const avatar = createElement("span", "assignee-avatar", avatarText);
-        avatar.setAttribute("aria-hidden", "true");
-        const assigneeName = createElement(
-            "span",
-            "assignee-name",
-            task.assignee_label || "Без исполнителя",
-        );
-        assignee.append(avatar, assigneeName);
-        meta.append(assignee);
+        if (task.assignee_label) {
+            const assignee = createElement("span", "assignee-chip");
+            assignee.title = task.assignee_label;
+            const avatar = createElement("span", "assignee-avatar", initialsFor(task.assignee_label));
+            avatar.setAttribute("aria-hidden", "true");
+            const assigneeName = createElement("span", "assignee-name", task.assignee_label);
+            assignee.append(avatar, assigneeName);
+            meta.append(assignee);
+        } else {
+            const assignee = createElement("span", "assignee-chip assignee-empty");
+            assignee.title = "Без исполнителя";
+            const avatar = createElement("span", "assignee-avatar", "–");
+            avatar.setAttribute("aria-hidden", "true");
+            assignee.append(avatar, createElement("span", "assignee-name", "Без исполнителя"));
+            meta.append(assignee);
+        }
         if (task.completed_at) {
-            meta.append(createElement("span", "badge badge-success", "завершена"));
+            const completed = createElement("span", "status-chip status-done");
+            completed.append(iconFromHtml(ICON_CHECK), document.createTextNode("Завершена"));
+            meta.append(completed);
         }
         card.append(meta);
-
-        if (canDrag) {
-            const footer = createElement("div", "task-card-footer");
-            const moveButton = createElement("button", "card-action");
-            moveButton.type = "button";
-            moveButton.dataset.taskMove = "";
-            moveButton.append(iconFromHtml(ICON_ARROW_RIGHT), document.createTextNode("Переместить"));
-            footer.append(moveButton);
-            card.append(footer);
-        }
         return card;
     };
 
@@ -267,94 +322,66 @@ export function initProjectBoard() {
             const handle = createElement("button", "icon-button column-drag-handle");
             handle.type = "button";
             handle.dataset.columnDragHandle = "";
-            handle.setAttribute("aria-label", `Перетащить колонку ${column.name}`);
-            handle.title = "Перетащить колонку";
+            handle.setAttribute(
+                "aria-label",
+                `Перетащить колонку ${column.name}. Стрелки влево и вправо перемещают колонку`,
+            );
+            handle.title = "Перетащить колонку. Клавиши ← и → перемещают колонку";
             handle.append(iconFromHtml(ICON_GRIP));
             header.append(handle);
         }
-
-        const titleWrap = createElement("div", "board-column-title");
         const title = createElement("h3", "", column.name);
         title.dataset.columnName = "";
+        title.title = column.name;
+        header.append(title);
         const count = createElement("span", "column-count", String(column.tasks.length));
         count.dataset.columnCount = "";
         count.title = "Количество задач";
-        titleWrap.append(title, count);
+        header.append(count);
         if (column.is_completed) {
-            const badge = createElement("span", "badge badge-success", "завершение");
+            const badge = createElement("span", "column-completed-icon");
             badge.dataset.columnCompletedBadge = "";
-            titleWrap.append(badge);
+            badge.setAttribute("role", "img");
+            badge.setAttribute("aria-label", "Завершающая колонка");
+            badge.title = "Завершающая колонка";
+            badge.append(iconFromHtml(ICON_COMPLETED_COLUMN));
+            header.append(badge);
         }
-        header.append(titleWrap);
-
         if (canManageColumns()) {
-            const actions = createElement("div", "column-actions");
-            const leftButton = createElement("button", "icon-button column-move-button", "‹");
-            leftButton.type = "button";
-            leftButton.dataset.columnMove = "-1";
-            leftButton.setAttribute("aria-label", `Переместить колонку ${column.name} влево`);
-            leftButton.title = "Переместить влево";
-            leftButton.disabled = index === 0;
-            const rightButton = createElement("button", "icon-button column-move-button", "›");
-            rightButton.type = "button";
-            rightButton.dataset.columnMove = "1";
-            rightButton.setAttribute("aria-label", `Переместить колонку ${column.name} вправо`);
-            rightButton.title = "Переместить вправо";
-            rightButton.disabled = index === totalColumns - 1;
-            actions.append(leftButton, rightButton);
-
-            const menu = createElement("details", "menu");
+            const menu = createElement("details", "menu column-menu");
             const summary = createElement("summary", "icon-button", "⋯");
-            summary.setAttribute("aria-label", `Меню колонки ${column.name}`);
-            summary.title = "Меню колонки";
+            summary.setAttribute("aria-label", `Действия колонки ${column.name}`);
+            summary.title = "Действия колонки";
             const popover = createElement("div", "menu-popover");
             popover.setAttribute("role", "menu");
-
-            const renameItem = createElement("button", "menu-item", "Переименовать");
-            renameItem.type = "button";
-            renameItem.dataset.columnRename = "";
-            renameItem.setAttribute("role", "menuitem");
-
-            const completedItem = createElement(
-                "button",
-                "menu-item",
+            const addItem = (label, attr, { danger = false, disabled = false, value = null } = {}) => {
+                const button = createElement(
+                    "button",
+                    `menu-item${danger ? " menu-item-danger" : ""}`,
+                    label,
+                );
+                button.type = "button";
+                button.setAttribute("role", "menuitem");
+                button.dataset[attr] = value === null ? "" : String(value);
+                button.disabled = disabled;
+                popover.append(button);
+            };
+            addItem("Переименовать", "columnRename");
+            addItem(
                 column.is_completed ? "Снять завершение" : "Сделать завершающей",
+                "columnToggleCompleted",
             );
-            completedItem.type = "button";
-            completedItem.dataset.columnToggleCompleted = "";
-            completedItem.setAttribute("role", "menuitem");
-
-            const moveLeftItem = createElement("button", "menu-item", "Переместить влево");
-            moveLeftItem.type = "button";
-            moveLeftItem.dataset.columnMove = "-1";
-            moveLeftItem.setAttribute("role", "menuitem");
-            moveLeftItem.disabled = index === 0;
-
-            const moveRightItem = createElement("button", "menu-item", "Переместить вправо");
-            moveRightItem.type = "button";
-            moveRightItem.dataset.columnMove = "1";
-            moveRightItem.setAttribute("role", "menuitem");
-            moveRightItem.disabled = index === totalColumns - 1;
-
-            const deleteItem = createElement(
-                "button",
-                "menu-item menu-item-danger",
-                "Удалить колонку",
-            );
-            deleteItem.type = "button";
-            deleteItem.dataset.columnDelete = "";
-            deleteItem.setAttribute("role", "menuitem");
-
-            popover.append(
-                renameItem,
-                completedItem,
-                moveLeftItem,
-                moveRightItem,
-                deleteItem,
-            );
+            addItem("Переместить влево", "columnMove", {
+                value: -1,
+                disabled: index === 0,
+            });
+            addItem("Переместить вправо", "columnMove", {
+                value: 1,
+                disabled: index === totalColumns - 1,
+            });
+            addItem("Удалить колонку", "columnDelete", { danger: true });
             menu.append(summary, popover);
-            actions.append(menu);
-            header.append(actions);
+            header.append(menu);
         }
         columnEl.append(header);
 
@@ -363,8 +390,23 @@ export function initProjectBoard() {
         for (const task of column.tasks) {
             tasksContainer.append(createTaskCard(task, column));
         }
-        const emptyState = createElement("p", "column-empty", "Задач нет");
+        const emptyState = createElement("div", "column-empty");
         emptyState.dataset.columnEmpty = "";
+        emptyState.hidden = column.tasks.length > 0;
+        const emptyText = createElement("span", "", "Задач нет");
+        emptyText.dataset.columnEmptyText = "";
+        emptyState.append(emptyText);
+        if (canCreateTask()) {
+            const emptyAdd = createElement(
+                "button",
+                "empty-add-task",
+                "+ Создать первую задачу",
+            );
+            emptyAdd.type = "button";
+            emptyAdd.dataset.openCreateTask = "";
+            emptyAdd.dataset.columnId = column.id;
+            emptyState.append(emptyAdd);
+        }
         tasksContainer.append(emptyState);
         columnEl.append(tasksContainer);
 
@@ -373,6 +415,7 @@ export function initProjectBoard() {
             addButton.type = "button";
             addButton.dataset.openCreateTask = "";
             addButton.dataset.columnId = column.id;
+            addButton.hidden = column.tasks.length === 0;
             columnEl.append(addButton);
         }
         return columnEl;
@@ -418,15 +461,31 @@ export function initProjectBoard() {
             }
             const emptyElement = columnEl.querySelector("[data-column-empty]");
             if (emptyElement) {
+                const emptyText = emptyElement.querySelector("[data-column-empty-text]");
+                const emptyAdd = emptyElement.querySelector(".empty-add-task");
                 if (column.tasks.length === 0) {
-                    emptyElement.textContent = "Задач нет";
+                    if (emptyText) {
+                        emptyText.textContent = "Задач нет";
+                    }
+                    if (emptyAdd) {
+                        emptyAdd.hidden = false;
+                    }
                     emptyElement.hidden = false;
                 } else if (columnVisible === 0) {
-                    emptyElement.textContent = "Нет задач по фильтрам";
+                    if (emptyText) {
+                        emptyText.textContent = "Нет задач по фильтрам";
+                    }
+                    if (emptyAdd) {
+                        emptyAdd.hidden = true;
+                    }
                     emptyElement.hidden = false;
                 } else {
                     emptyElement.hidden = true;
                 }
+            }
+            const addButton = columnEl.querySelector(".column-add-task");
+            if (addButton) {
+                addButton.hidden = column.tasks.length === 0;
             }
         }
         if (filters.statusElement) {
@@ -447,8 +506,8 @@ export function initProjectBoard() {
 
     const renderBoard = () => {
         boardEl.replaceChildren(...state.columns.map(createColumnElement));
-        if (versionLabel) {
-            versionLabel.textContent = `Версия доски: ${state.boardVersion}`;
+        if (workspace instanceof HTMLElement) {
+            workspace.dataset.boardVersion = String(state.boardVersion);
         }
         applyFilters();
     };
@@ -883,6 +942,72 @@ export function initProjectBoard() {
         }
     };
 
+    const archiveTaskFromCardMenu = async (taskId) => {
+        const task = findTask(taskId);
+        if (!task || !canEditTask()) {
+            return;
+        }
+        if (isBoardBusy()) {
+            showToast("Дождитесь завершения предыдущего действия.", { type: "info" });
+            return;
+        }
+        const confirmed = await confirmDialog({
+            title: "Отправить задачу в архив?",
+            message: `Задача «${task.title}» будет скрыта с доски и перемещена в архив.`,
+            confirmLabel: "В архив",
+            cancelLabel: "Отмена",
+        });
+        if (!confirmed) {
+            return;
+        }
+        if (isBoardBusy()) {
+            showToast("Дождитесь завершения предыдущего действия.", { type: "info" });
+            return;
+        }
+        state.busy = true;
+        state.pendingTaskIds.add(task.id);
+        renderBoard();
+        try {
+            await apiRequest(`/api/v1/tasks/${encodeURIComponent(task.id)}/archive`, {
+                method: "POST",
+                csrf: true,
+                body: { expected_task_version: task.version },
+            });
+            state.busy = false;
+            state.pendingTaskIds.delete(task.id);
+            const ok = await reloadBoardSafe();
+            if (ok) {
+                showToast("Задача отправлена в архив.", { type: "success" });
+            }
+        } catch (error) {
+            state.busy = false;
+            state.pendingTaskIds.delete(task.id);
+            renderBoard();
+            if (error instanceof ApiError && error.status === 401) {
+                redirectToLogin();
+                return;
+            }
+            if (error instanceof ApiError && error.status === 409) {
+                showToast(
+                    error.message ||
+                        "Состояние доски изменилось. Актуальные данные загружены, повторите действие.",
+                    { type: "error", duration: 6500 },
+                );
+                await reloadBoardSafe();
+                return;
+            }
+            if (error instanceof ApiError && error.status === 404) {
+                showToast("Задача не найдена. Доска обновляется.", { type: "error" });
+                await reloadBoardSafe();
+                return;
+            }
+            showToast(
+                error instanceof Error ? error.message : "Не удалось архивировать задачу.",
+                { type: "error", duration: 6500 },
+            );
+        }
+    };
+
     /* ---------- Column create / rename dialogs ---------- */
 
     const columnCreateDialog = document.getElementById("column-create-dialog");
@@ -1005,7 +1130,9 @@ export function initProjectBoard() {
                         csrf: true,
                         body: {
                             name: columnCreateName ? columnCreateName.value : "",
-                            is_completed: Boolean(columnCreateCompleted && columnCreateCompleted.checked),
+                            is_completed: Boolean(
+                                columnCreateCompleted && columnCreateCompleted.checked,
+                            ),
                             expected_board_version: state.boardVersion,
                         },
                     },
@@ -1286,7 +1413,13 @@ export function initProjectBoard() {
         },
     });
 
-    const clickRoot = boardPanel || boardEl;
+    const closeMenusIn = (root) => {
+        for (const menu of root.querySelectorAll("details.menu[open]")) {
+            menu.removeAttribute("open");
+        }
+    };
+
+    const clickRoot = workspace || boardEl;
     clickRoot.addEventListener("click", (event) => {
         const target = event.target instanceof Element ? event.target : null;
         if (!target) {
@@ -1295,18 +1428,21 @@ export function initProjectBoard() {
         const openCreateButtons = target.closest("[data-open-create-task]");
         if (openCreateButtons && clickRoot.contains(openCreateButtons)) {
             event.preventDefault();
+            closeMenusIn(clickRoot);
             taskUI.openCreateTask(openCreateButtons.dataset.columnId || null, openCreateButtons);
             return;
         }
         const openArchiveButton = target.closest("[data-open-archive]");
         if (openArchiveButton && clickRoot.contains(openArchiveButton)) {
             event.preventDefault();
+            closeMenusIn(clickRoot);
             taskUI.openArchive(openArchiveButton);
             return;
         }
         const openColumnCreateButton = target.closest("[data-open-column-create]");
         if (openColumnCreateButton && clickRoot.contains(openColumnCreateButton)) {
             event.preventDefault();
+            closeMenusIn(clickRoot);
             openColumnCreate(openColumnCreateButton);
             return;
         }
@@ -1331,14 +1467,40 @@ export function initProjectBoard() {
             }
             return;
         }
-        const moveTaskButton = target.closest("[data-task-move]");
-        if (moveTaskButton) {
-            event.preventDefault();
-            const card = moveTaskButton.closest(".task-card");
-            if (card) {
-                taskUI.openTaskDetail(card.dataset.taskId, moveTaskButton, { focusMove: true });
+        const card = target.closest(".task-card");
+        if (card) {
+            const cardId = card.dataset.taskId;
+            const cardTrigger = card.querySelector(".task-card-title") || card;
+            if (target.closest("[data-task-open]")) {
+                event.preventDefault();
+                closeMenusIn(clickRoot);
+                taskUI.openTaskDetail(cardId, cardTrigger);
+                return;
             }
-            return;
+            if (target.closest("[data-task-edit]")) {
+                event.preventDefault();
+                closeMenusIn(clickRoot);
+                taskUI.openTaskDetail(cardId, cardTrigger, { focusEdit: true });
+                return;
+            }
+            if (target.closest("[data-task-move]")) {
+                event.preventDefault();
+                closeMenusIn(clickRoot);
+                taskUI.openTaskDetail(cardId, cardTrigger, { focusMove: true });
+                return;
+            }
+            if (target.closest("[data-task-assign]")) {
+                event.preventDefault();
+                closeMenusIn(clickRoot);
+                taskUI.openTaskDetail(cardId, cardTrigger, { focusAssign: true });
+                return;
+            }
+            if (target.closest("[data-task-archive]")) {
+                event.preventDefault();
+                closeMenusIn(clickRoot);
+                archiveTaskFromCardMenu(cardId);
+                return;
+            }
         }
         const column = target.closest(".board-column");
         if (column) {
@@ -1346,10 +1508,7 @@ export function initProjectBoard() {
             const columnMoveButton = target.closest("[data-column-move]");
             if (columnMoveButton) {
                 event.preventDefault();
-                const menu = columnMoveButton.closest("details.menu");
-                if (menu) {
-                    menu.removeAttribute("open");
-                }
+                closeMenusIn(clickRoot);
                 if (columnMoveButton.disabled) {
                     return;
                 }
@@ -1363,10 +1522,7 @@ export function initProjectBoard() {
             const renameButton = target.closest("[data-column-rename]");
             if (renameButton) {
                 event.preventDefault();
-                const menu = renameButton.closest("details.menu");
-                if (menu) {
-                    menu.removeAttribute("open");
-                }
+                closeMenusIn(clickRoot);
                 const currentColumn = findColumn(columnId);
                 if (currentColumn) {
                     openColumnRename(currentColumn, renameButton);
@@ -1376,10 +1532,7 @@ export function initProjectBoard() {
             const toggleButton = target.closest("[data-column-toggle-completed]");
             if (toggleButton) {
                 event.preventDefault();
-                const menu = toggleButton.closest("details.menu");
-                if (menu) {
-                    menu.removeAttribute("open");
-                }
+                closeMenusIn(clickRoot);
                 const currentColumn = findColumn(columnId);
                 if (currentColumn) {
                     toggleColumnCompleted(currentColumn);
@@ -1389,10 +1542,7 @@ export function initProjectBoard() {
             const deleteButton = target.closest("[data-column-delete]");
             if (deleteButton) {
                 event.preventDefault();
-                const menu = deleteButton.closest("details.menu");
-                if (menu) {
-                    menu.removeAttribute("open");
-                }
+                closeMenusIn(clickRoot);
                 const currentColumn = findColumn(columnId);
                 if (currentColumn) {
                     deleteColumn(currentColumn);
@@ -1400,10 +1550,11 @@ export function initProjectBoard() {
                 return;
             }
         }
-        const card = target.closest(".task-card");
         if (
             card &&
-            !target.closest("button, a, input, select, textarea, summary, [data-drag-handle]")
+            !target.closest(
+                "button, a, input, select, textarea, summary, details, [data-drag-handle]",
+            )
         ) {
             const selection = window.getSelection ? window.getSelection() : null;
             if (selection && selection.toString().length > 0) {
@@ -1413,12 +1564,27 @@ export function initProjectBoard() {
         }
     });
 
-    clickRoot.addEventListener("click", (event) => {
-        if (event.target instanceof Element && !event.target.closest("details.menu")) {
-            for (const menu of boardEl.querySelectorAll("details.menu[open]")) {
-                menu.removeAttribute("open");
-            }
+    boardEl.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+            return;
         }
+        const handle = event.target instanceof Element
+            ? event.target.closest("[data-column-drag-handle]")
+            : null;
+        if (!handle) {
+            return;
+        }
+        const column = handle.closest(".board-column");
+        if (!column) {
+            return;
+        }
+        event.preventDefault();
+        const index = findColumnIndex(column.dataset.columnId);
+        if (index === -1) {
+            return;
+        }
+        const delta = event.key === "ArrowLeft" ? -1 : 1;
+        moveColumnTo(column.dataset.columnId, index + delta);
     });
 
     window.addEventListener("pagehide", () => {

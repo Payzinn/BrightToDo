@@ -5,6 +5,7 @@ import {
     confirmDialog,
     formatDateTime,
     formatShortDate,
+    localTodayIso,
     openDialog,
     showToast,
 } from "./ui.js";
@@ -44,6 +45,17 @@ function createElement(tag, className, text) {
     return element;
 }
 
+function initialsFor(label) {
+    const parts = String(label || "").trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) {
+        return "–";
+    }
+    return parts
+        .slice(0, 2)
+        .map((part) => part.slice(0, 1).toLocaleUpperCase("ru-RU"))
+        .join("");
+}
+
 export function initTaskUI(app) {
     let createDirty = false;
     let detailDirty = false;
@@ -78,6 +90,19 @@ export function initTaskUI(app) {
         }, 700);
     };
 
+    const setInlineError = (element, message) => {
+        if (!element) {
+            return;
+        }
+        if (message) {
+            element.textContent = message;
+            element.hidden = false;
+        } else {
+            element.textContent = "";
+            element.hidden = true;
+        }
+    };
+
     /* ---------- Create task dialog ---------- */
 
     const createDialog = document.getElementById("task-create-dialog");
@@ -103,19 +128,6 @@ export function initTaskUI(app) {
         ? createDialog.querySelector("[data-task-create-submit]")
         : null;
     let createTrigger = null;
-
-    const setInlineError = (element, message) => {
-        if (!element) {
-            return;
-        }
-        if (message) {
-            element.textContent = message;
-            element.hidden = false;
-        } else {
-            element.textContent = "";
-            element.hidden = true;
-        }
-    };
 
     const showCreateDialog = (columnId, trigger) => {
         if (!createDialog || !createForm) {
@@ -285,6 +297,9 @@ export function initTaskUI(app) {
     const detailTitle = detailDialog
         ? detailDialog.querySelector("[data-task-detail-title]")
         : null;
+    const editTitleInput = detailDialog
+        ? detailDialog.querySelector("[data-task-edit-title]")
+        : null;
     const detailLoading = detailDialog
         ? detailDialog.querySelector("[data-task-detail-loading]")
         : null;
@@ -294,26 +309,19 @@ export function initTaskUI(app) {
     const detailContent = detailDialog
         ? detailDialog.querySelector("[data-task-detail-content]")
         : null;
-    const detailMeta = detailDialog
-        ? detailDialog.querySelector("[data-task-detail-meta]")
+    const descriptionView = detailDialog
+        ? detailDialog.querySelector("[data-task-description-view]")
         : null;
-    const detailDescription = detailDialog
-        ? detailDialog.querySelector("[data-task-detail-description]")
+    const descriptionText = detailDialog
+        ? detailDialog.querySelector("[data-task-description-text]")
         : null;
-    const detailDetails = detailDialog
-        ? detailDialog.querySelector("[data-task-detail-details]")
+    const editDescriptionButton = detailDialog
+        ? detailDialog.querySelector("[data-task-edit-description-button]")
         : null;
-    const detailArchived = detailDialog
-        ? detailDialog.querySelector("[data-task-detail-archived]")
-        : null;
-    const detailProjectArchived = detailDialog
-        ? detailDialog.querySelector("[data-task-detail-project-archived]")
-        : null;
-    const editSection = detailDialog
-        ? detailDialog.querySelector("[data-task-edit-section]")
+    const editStartButton = detailDialog
+        ? detailDialog.querySelector("[data-task-edit-start]")
         : null;
     const editForm = detailDialog ? detailDialog.querySelector("[data-task-edit-form]") : null;
-    const editTitle = detailDialog ? detailDialog.querySelector("[data-task-edit-title]") : null;
     const editDescription = detailDialog
         ? detailDialog.querySelector("[data-task-edit-description]")
         : null;
@@ -323,8 +331,46 @@ export function initTaskUI(app) {
     const editDue = detailDialog ? detailDialog.querySelector("[data-task-edit-due]") : null;
     const editError = detailDialog ? detailDialog.querySelector("[data-task-edit-error]") : null;
     const editSubmit = detailDialog ? detailDialog.querySelector("[data-task-edit-submit]") : null;
-    const assignSection = detailDialog
-        ? detailDialog.querySelector("[data-task-assign-section]")
+    const editCancel = detailDialog ? detailDialog.querySelector("[data-task-edit-cancel]") : null;
+    const propertyColumn = detailDialog
+        ? detailDialog.querySelector("[data-task-property-column]")
+        : null;
+    const propertyStatus = detailDialog
+        ? detailDialog.querySelector("[data-task-property-status]")
+        : null;
+    const propertyAssignee = detailDialog
+        ? detailDialog.querySelector("[data-task-property-assignee]")
+        : null;
+    const propertyPriority = detailDialog
+        ? detailDialog.querySelector("[data-task-property-priority]")
+        : null;
+    const propertyDue = detailDialog
+        ? detailDialog.querySelector("[data-task-property-due]")
+        : null;
+    const propertyCreator = detailDialog
+        ? detailDialog.querySelector("[data-task-property-creator]")
+        : null;
+    const propertyCreated = detailDialog
+        ? detailDialog.querySelector("[data-task-property-created]")
+        : null;
+    const propertyCompleted = detailDialog
+        ? detailDialog.querySelector("[data-task-property-completed]")
+        : null;
+    const moveToggle = detailDialog
+        ? detailDialog.querySelector("[data-task-move-toggle]")
+        : null;
+    const moveForm = detailDialog ? detailDialog.querySelector("[data-task-move-form]") : null;
+    const moveColumn = detailDialog
+        ? detailDialog.querySelector("[data-task-move-column]")
+        : null;
+    const movePosition = detailDialog
+        ? detailDialog.querySelector("[data-task-move-position]")
+        : null;
+    const moveError = detailDialog ? detailDialog.querySelector("[data-task-move-error]") : null;
+    const moveSubmit = detailDialog ? detailDialog.querySelector("[data-task-move-submit]") : null;
+    const moveCancel = detailDialog ? detailDialog.querySelector("[data-task-move-cancel]") : null;
+    const assignToggle = detailDialog
+        ? detailDialog.querySelector("[data-task-assign-toggle]")
         : null;
     const assignForm = detailDialog
         ? detailDialog.querySelector("[data-task-assign-form]")
@@ -338,18 +384,9 @@ export function initTaskUI(app) {
     const assignSubmit = detailDialog
         ? detailDialog.querySelector("[data-task-assign-submit]")
         : null;
-    const moveSection = detailDialog
-        ? detailDialog.querySelector("[data-task-move-section]")
+    const assignCancel = detailDialog
+        ? detailDialog.querySelector("[data-task-assign-cancel]")
         : null;
-    const moveForm = detailDialog ? detailDialog.querySelector("[data-task-move-form]") : null;
-    const moveColumn = detailDialog
-        ? detailDialog.querySelector("[data-task-move-column]")
-        : null;
-    const movePosition = detailDialog
-        ? detailDialog.querySelector("[data-task-move-position]")
-        : null;
-    const moveError = detailDialog ? detailDialog.querySelector("[data-task-move-error]") : null;
-    const moveSubmit = detailDialog ? detailDialog.querySelector("[data-task-move-submit]") : null;
     const archiveButton = detailDialog
         ? detailDialog.querySelector("[data-task-archive]")
         : null;
@@ -357,6 +394,12 @@ export function initTaskUI(app) {
         ? detailDialog.querySelector("[data-task-restore]")
         : null;
     const deleteButton = detailDialog ? detailDialog.querySelector("[data-task-delete]") : null;
+    const detailArchived = detailDialog
+        ? detailDialog.querySelector("[data-task-detail-archived]")
+        : null;
+    const detailProjectArchived = detailDialog
+        ? detailDialog.querySelector("[data-task-detail-project-archived]")
+        : null;
     const taskPageLink = detailDialog
         ? detailDialog.querySelector("[data-task-page-link]")
         : null;
@@ -378,7 +421,22 @@ export function initTaskUI(app) {
     const historyPageLabel = detailDialog
         ? detailDialog.querySelector("[data-history-page-label]")
         : null;
-    let detailFormBusy = false;
+    let detailBusy = false;
+
+    const canEditNow = (task) => {
+        return Boolean(
+            task && app.state.permissions.editTask && !app.state.projectArchived && !task.archived_at,
+        );
+    };
+
+    const canAssignNow = (task) => {
+        return Boolean(
+            task &&
+                app.state.permissions.assignTask &&
+                !app.state.projectArchived &&
+                !task.archived_at,
+        );
+    };
 
     const canMoveTask = (task) => {
         if (!task || app.state.projectArchived || task.archived_at) {
@@ -395,149 +453,178 @@ export function initTaskUI(app) {
         );
     };
 
-    const canEditTaskNow = (task) => {
-        return Boolean(
-            task && app.state.permissions.editTask && !app.state.projectArchived && !task.archived_at,
-        );
+    const creatorLabelFor = (task) => {
+        if (!task) {
+            return "—";
+        }
+        const member = app.state.members.find((item) => item.userId === task.creator_id);
+        if (member) {
+            return member.label;
+        }
+        if (detailState && detailState.creatorFallback) {
+            return detailState.creatorFallback;
+        }
+        return "—";
     };
 
-    const canAssignNow = (task) => {
-        return Boolean(
-            task &&
-                app.state.permissions.assignTask &&
-                !app.state.projectArchived &&
-                !task.archived_at,
-        );
-    };
-
-    const setSelectValue = (select, value) => {
-        if (!select) {
+    const setPropertyBadge = (element, className, text) => {
+        if (!element) {
             return;
         }
-        const normalized = value || "";
-        const exists = Array.from(select.options).some((option) => option.value === normalized);
-        if (!exists && normalized) {
-            const option = document.createElement("option");
-            option.value = normalized;
-            option.textContent = app.memberLabel(normalized) || "Текущий исполнитель";
-            select.append(option);
-        }
-        select.value = normalized;
+        element.replaceChildren();
+        element.append(createElement("span", className, text));
     };
 
-    const populateTaskDetail = ({ resetEditValues = false } = {}) => {
+    const renderTaskProperties = () => {
         if (!detailState || !detailState.task) {
             return;
         }
         const task = detailState.task;
         const column = app.findColumn(task.column_id);
+        const editable = canEditNow(task);
+        const assignable = canAssignNow(task);
+        const movable = canMoveTask(task);
+        const isArchived = Boolean(task.archived_at);
+
         if (detailTitle) {
             detailTitle.textContent = task.title;
+            detailTitle.title = editable ? "Нажмите, чтобы редактировать задачу" : task.title;
+            detailTitle.classList.toggle("is-editable", editable);
+            detailTitle.tabIndex = editable ? 0 : -1;
         }
-        if (detailMeta) {
-            const parts = [
-                `Колонка: ${column ? column.name : "—"}`,
-                `Позиция: ${task.position}`,
-                `Версия: ${task.version}`,
-            ];
-            if (task.archived_at) {
-                parts.push("в архиве");
-            }
-            if (task.completed_at) {
-                parts.push("завершена");
-            }
-            detailMeta.textContent = parts.join(" · ");
+        if (descriptionText) {
+            descriptionText.textContent =
+                task.description ||
+                (editable ? "Описание пока не добавлено." : "Описание не задано.");
         }
-        if (detailDescription) {
-            detailDescription.textContent = task.description || "Описание не задано.";
+        if (editDescriptionButton) {
+            editDescriptionButton.hidden = !editable;
+            editDescriptionButton.textContent = task.description
+                ? "Редактировать"
+                : "Добавить описание";
+        }
+        if (editStartButton) {
+            editStartButton.hidden = !editable;
+        }
+        if (propertyColumn) {
+            propertyColumn.textContent = column ? column.name : "—";
+        }
+        if (propertyStatus) {
+            let status = "В работе";
+            let statusClass = "status-chip";
+            if (isArchived) {
+                status = "В архиве";
+                statusClass = "status-chip status-archived";
+            } else if (task.completed_at) {
+                status = "Завершена";
+                statusClass = "status-chip status-done";
+            }
+            propertyStatus.replaceChildren(createElement("span", statusClass, status));
+        }
+        if (propertyAssignee) {
+            const label = task.assignee_label || app.memberLabel(task.assignee_member_id);
+            propertyAssignee.replaceChildren();
+            if (label) {
+                const avatar = createElement("span", "assignee-avatar", initialsFor(label));
+                avatar.setAttribute("aria-hidden", "true");
+                propertyAssignee.append(
+                    avatar,
+                    createElement("span", "property-assignee-name", label),
+                );
+            } else {
+                propertyAssignee.append(createElement("span", "muted", "Не назначен"));
+            }
+        }
+        if (propertyPriority) {
+            const label = app.state.priorityLabels[task.priority] || task.priority || "Обычный";
+            setPropertyBadge(propertyPriority, `priority-badge priority-${task.priority}`, label);
+        }
+        if (propertyDue) {
+            propertyDue.replaceChildren();
+            if (task.due_date) {
+                const overdue =
+                    !task.completed_at &&
+                    !isArchived &&
+                    task.due_date < localTodayIso();
+                const text = overdue
+                    ? `Просрочено · ${formatShortDate(task.due_date)}`
+                    : formatShortDate(task.due_date);
+                propertyDue.append(
+                    createElement(
+                        "span",
+                        overdue ? "due-value is-overdue-text" : "due-value",
+                        text,
+                    ),
+                );
+            } else {
+                propertyDue.append(createElement("span", "muted", "Не задан"));
+            }
+        }
+        if (propertyCreator) {
+            propertyCreator.textContent = creatorLabelFor(task);
+        }
+        if (propertyCreated) {
+            propertyCreated.textContent = task.created_at
+                ? formatDateTime(task.created_at)
+                : "—";
+        }
+        if (propertyCompleted) {
+            propertyCompleted.textContent = task.completed_at
+                ? formatDateTime(task.completed_at)
+                : "Нет";
         }
         if (detailArchived) {
-            detailArchived.hidden = !task.archived_at;
+            detailArchived.hidden = !isArchived;
         }
         if (detailProjectArchived) {
             detailProjectArchived.hidden = !app.state.projectArchived;
         }
-        if (detailDetails) {
-            detailDetails.replaceChildren();
-            const rows = [
-                [
-                    "Приоритет",
-                    app.state.priorityLabels[task.priority] || task.priority || "Обычный",
-                ],
-                ["Срок", task.due_date ? formatShortDate(task.due_date) : "Не задан"],
-                [
-                    "Исполнитель",
-                    task.assignee_label || app.memberLabel(task.assignee_member_id) || "Не назначен",
-                ],
-                ["Создана", task.created_at ? formatDateTime(task.created_at) : "—"],
-                ["Завершена", task.completed_at ? formatDateTime(task.completed_at) : "Нет"],
-            ];
-            for (const [label, value] of rows) {
-                detailDetails.append(
-                    createElement("dt", "", label),
-                    createElement("dd", "", value),
-                );
-            }
+        if (moveToggle) {
+            moveToggle.hidden = !movable;
         }
-
-        const showEdit = canEditTaskNow(task);
-        if (editSection) {
-            editSection.hidden = !showEdit;
+        if (moveForm && !movable) {
+            detailState.moveOpen = false;
+            moveForm.hidden = true;
         }
-        if (showEdit && (resetEditValues || !detailDirty)) {
-            if (editTitle) {
-                editTitle.value = task.title || "";
-            }
-            if (editDescription) {
-                editDescription.value = task.description || "";
-            }
-            if (editPriority) {
-                editPriority.value = task.priority || "normal";
-            }
-            if (editDue) {
-                editDue.value = task.due_date ? task.due_date.slice(0, 10) : "";
-            }
+        if (assignToggle) {
+            assignToggle.hidden = !assignable;
         }
-
-        const showAssign = canAssignNow(task);
-        if (assignSection) {
-            assignSection.hidden = !showAssign;
+        if (assignForm && !assignable) {
+            detailState.assignOpen = false;
+            assignForm.hidden = true;
         }
-        if (showAssign) {
-            setSelectValue(assignSelect, task.assignee_member_id || "");
-        }
-
-        const showMove = canMoveTask(task);
-        if (moveSection) {
-            moveSection.hidden = !showMove;
-        }
-        if (showMove && moveColumn) {
-            const currentColumnId = task.column_id;
-            moveColumn.replaceChildren();
-            for (const item of app.state.columns) {
-                const option = document.createElement("option");
-                option.value = item.id;
-                option.textContent = item.name;
-                moveColumn.append(option);
-            }
-            moveColumn.value = currentColumnId;
-            if (movePosition) {
-                movePosition.value = String(task.position);
-                updateMovePositionLimit();
-            }
-        }
-
         if (archiveButton) {
-            archiveButton.hidden = !(app.state.permissions.editTask && !app.state.projectArchived && !task.archived_at);
+            archiveButton.hidden = !(editable && !isArchived);
         }
         if (restoreButton) {
-            restoreButton.hidden = !(app.state.permissions.editTask && !app.state.projectArchived && task.archived_at);
+            restoreButton.hidden = !(app.state.permissions.editTask && !app.state.projectArchived && isArchived);
         }
         if (deleteButton) {
-            deleteButton.hidden = !(app.state.permissions.deleteTask && !app.state.projectArchived);
+            deleteButton.hidden = !(
+                app.state.permissions.deleteTask && !app.state.projectArchived
+            );
         }
         if (taskPageLink) {
             taskPageLink.href = `/tasks/${encodeURIComponent(task.id)}`;
+        }
+    };
+
+    const syncEditFields = () => {
+        if (!detailState || !detailState.task) {
+            return;
+        }
+        const task = detailState.task;
+        if (editTitleInput) {
+            editTitleInput.value = task.title || "";
+        }
+        if (editDescription) {
+            editDescription.value = task.description || "";
+        }
+        if (editPriority) {
+            editPriority.value = task.priority || "normal";
+        }
+        if (editDue) {
+            editDue.value = task.due_date ? task.due_date.slice(0, 10) : "";
         }
     };
 
@@ -554,31 +641,269 @@ export function initTaskUI(app) {
             ? Math.max(0, targetColumn.tasks.length - 1)
             : targetColumn.tasks.length;
         movePosition.max = String(maxPosition);
-        if (movePosition.value === "") {
-            movePosition.value = "0";
-        }
         const numeric = Number(movePosition.value);
         if (Number.isFinite(numeric) && numeric > maxPosition) {
             movePosition.value = String(maxPosition);
         }
     };
 
-    const formatChangeValue = (key, value) => {
+    const syncMoveForm = ({ force = false } = {}) => {
+        if (!moveColumn || !moveForm || !detailState || !detailState.task) {
+            return;
+        }
+        const task = detailState.task;
+        if (force || moveColumn.options.length === 0) {
+            moveColumn.replaceChildren();
+            for (const column of app.state.columns) {
+                const option = document.createElement("option");
+                option.value = column.id;
+                option.textContent = column.name;
+                moveColumn.append(option);
+            }
+            moveColumn.value = task.column_id;
+            if (movePosition) {
+                movePosition.value = String(task.position);
+            }
+        }
+        updateMovePositionLimit();
+    };
+
+    const syncAssignForm = ({ force = false } = {}) => {
+        if (!assignSelect || !detailState || !detailState.task) {
+            return;
+        }
+        const task = detailState.task;
+        if (!force) {
+            return;
+        }
+        const normalized = task.assignee_member_id || "";
+        const exists = Array.from(assignSelect.options).some(
+            (option) => option.value === normalized,
+        );
+        if (!exists && normalized) {
+            const option = document.createElement("option");
+            option.value = normalized;
+            option.textContent =
+                task.assignee_label || app.memberLabel(normalized) || "Текущий исполнитель";
+            assignSelect.append(option);
+        }
+        assignSelect.value = normalized;
+    };
+
+    const setEditModeUi = () => {
+        if (!detailState) {
+            return;
+        }
+        const editing = Boolean(detailState.editing);
+        if (detailTitle) {
+            detailTitle.hidden = editing;
+        }
+        if (editTitleInput) {
+            editTitleInput.hidden = !editing;
+        }
+        if (descriptionView) {
+            descriptionView.hidden = editing;
+        }
+        if (editForm) {
+            editForm.hidden = !editing;
+        }
+        if (editStartButton) {
+            editStartButton.hidden = editing || !canEditNow(detailState.task);
+        }
+    };
+
+    const setMoveFormUi = () => {
+        if (!detailState) {
+            return;
+        }
+        if (moveForm) {
+            moveForm.hidden = !detailState.moveOpen;
+        }
+        if (moveToggle) {
+            moveToggle.textContent = detailState.moveOpen ? "Скрыть" : "Переместить";
+            moveToggle.setAttribute("aria-expanded", detailState.moveOpen ? "true" : "false");
+        }
+    };
+
+    const setAssignFormUi = () => {
+        if (!detailState) {
+            return;
+        }
+        if (assignForm) {
+            assignForm.hidden = !detailState.assignOpen;
+        }
+        if (assignToggle) {
+            assignToggle.textContent = detailState.assignOpen ? "Скрыть" : "Изменить";
+            assignToggle.setAttribute("aria-expanded", detailState.assignOpen ? "true" : "false");
+        }
+    };
+
+    const closeMoveForm = ({ restoreFocus = false } = {}) => {
+        if (!detailState) {
+            return;
+        }
+        detailState.moveOpen = false;
+        setMoveFormUi();
+        setInlineError(moveError, "");
+        if (restoreFocus && moveToggle) {
+            moveToggle.focus();
+        }
+    };
+
+    const openMoveForm = ({ focus = true } = {}) => {
+        if (!detailState || !detailState.task || !canMoveTask(detailState.task)) {
+            return;
+        }
+        if (detailState.assignOpen) {
+            detailState.assignOpen = false;
+            setAssignFormUi();
+        }
+        detailState.moveOpen = true;
+        setMoveFormUi();
+        syncMoveForm({ force: true });
+        setInlineError(moveError, "");
+        if (focus && moveColumn) {
+            window.requestAnimationFrame(() => moveColumn.focus());
+        }
+    };
+
+    const closeAssignForm = ({ restoreFocus = false } = {}) => {
+        if (!detailState) {
+            return;
+        }
+        detailState.assignOpen = false;
+        setAssignFormUi();
+        setInlineError(assignError, "");
+        if (restoreFocus && assignToggle) {
+            assignToggle.focus();
+        }
+    };
+
+    const openAssignForm = ({ focus = true } = {}) => {
+        if (!detailState || !detailState.task || !canAssignNow(detailState.task)) {
+            return;
+        }
+        if (detailState.moveOpen) {
+            detailState.moveOpen = false;
+            setMoveFormUi();
+        }
+        detailState.assignOpen = true;
+        setAssignFormUi();
+        syncAssignForm({ force: true });
+        setInlineError(assignError, "");
+        if (focus && assignSelect) {
+            window.requestAnimationFrame(() => assignSelect.focus());
+        }
+    };
+
+    const populateTaskDetail = ({ resetEditValues = false, resetForms = false } = {}) => {
+        if (!detailState || !detailState.task) {
+            return;
+        }
+        renderTaskProperties();
+        if (resetEditValues || !detailDirty) {
+            syncEditFields();
+        }
+        if (resetForms) {
+            syncMoveForm({ force: true });
+            syncAssignForm({ force: true });
+        }
+        setEditModeUi();
+        setMoveFormUi();
+        setAssignFormUi();
+    };
+
+    const enterEditMode = ({ focus = "description" } = {}) => {
+        if (!detailState || !detailState.task || !canEditNow(detailState.task)) {
+            return;
+        }
+        if (detailState.moveOpen) {
+            detailState.moveOpen = false;
+            setMoveFormUi();
+        }
+        if (detailState.assignOpen) {
+            detailState.assignOpen = false;
+            setAssignFormUi();
+        }
+        detailState.editing = true;
+        detailDirty = false;
+        updateBeforeUnload();
+        setInlineError(editError, "");
+        syncEditFields();
+        setEditModeUi();
+        const target = focus === "title" ? editTitleInput : focus === "priority" ? editPriority : editDescription;
+        if (target instanceof HTMLElement) {
+            window.requestAnimationFrame(() => target.focus());
+        }
+    };
+
+    const resetEditFieldsFromTask = () => {
+        detailState.editing = false;
+        detailDirty = false;
+        updateBeforeUnload();
+        syncEditFields();
+        setEditModeUi();
+        setInlineError(editError, "");
+    };
+
+    const requestCancelEdit = async () => {
+        if (!detailState || !detailState.editing) {
+            return;
+        }
+        if (!detailDirty) {
+            resetEditFieldsFromTask();
+            if (editStartButton) {
+                editStartButton.focus();
+            }
+            return;
+        }
+        const discard = await confirmDialog({
+            title: "Отменить изменения?",
+            message: "Введённые изменения названия, описания или свойств не будут сохранены.",
+            confirmLabel: "Отменить изменения",
+            cancelLabel: "Продолжить редактирование",
+            danger: true,
+        });
+        if (discard) {
+            resetEditFieldsFromTask();
+            if (editStartButton) {
+                editStartButton.focus();
+            }
+        }
+    };
+
+    const formatChangeValue = (key, value, eventType) => {
+        if (key === "position") {
+            return null;
+        }
         if (value === null || value === undefined || value === "") {
+            if (key === "assignee_member_id") {
+                return "Не назначен";
+            }
             return "—";
         }
         if (key === "column_id") {
             const column = app.findColumn(String(value));
-            return column ? column.name : String(value);
+            return column ? column.name : "—";
         }
         if (key === "assignee_member_id") {
-            return app.memberLabel(String(value)) || String(value);
+            return app.memberLabel(String(value)) || "Участник";
+        }
+        if (key === "priority") {
+            return app.state.priorityLabels[String(value)] || String(value);
         }
         if (key === "due_date") {
             return formatShortDate(String(value));
         }
         if (key === "completed_at" || key === "archived_at") {
             return formatDateTime(String(value));
+        }
+        if (key === "description") {
+            const raw = String(value);
+            if (eventType === "created") {
+                return raw.length > 60 ? `${raw.slice(0, 57)}…` : raw;
+            }
+            return "изменено";
         }
         if (typeof value === "boolean") {
             return value ? "да" : "нет";
@@ -628,13 +953,18 @@ export function initTaskUI(app) {
             if (keys.length > 0) {
                 const changesWrap = createElement("div", "history-changes");
                 for (const key of keys) {
+                    const value = formatChangeValue(key, changes[key], event.event_type);
+                    if (value === null) {
+                        continue;
+                    }
                     const label = CHANGE_LABELS[key] || key;
-                    const value = formatChangeValue(key, changes[key]);
                     changesWrap.append(
                         createElement("span", "history-change", `${label}: ${value}`),
                     );
                 }
-                content.append(changesWrap);
+                if (changesWrap.childElementCount > 0) {
+                    content.append(changesWrap);
+                }
             }
             item.append(dot, content);
             historyList.append(item);
@@ -678,6 +1008,19 @@ export function initTaskUI(app) {
                 return;
             }
             detailState.history = response;
+            if (!detailState.creatorFallback && Array.isArray(response.items)) {
+                const createdEvent = response.items.find((event) => event.event_type === "created");
+                if (createdEvent && createdEvent.actor_label) {
+                    const task = detailState.task;
+                    const member = app.state.members.find((item) => item.userId === task.creator_id);
+                    if (!member) {
+                        detailState.creatorFallback = createdEvent.actor_label;
+                        if (propertyCreator) {
+                            propertyCreator.textContent = createdEvent.actor_label;
+                        }
+                    }
+                }
+            }
             renderHistory();
         } catch (error) {
             if (error && error.name === "AbortError") {
@@ -712,6 +1055,9 @@ export function initTaskUI(app) {
             if (!fresh.created_at && previous.created_at) {
                 fresh.created_at = previous.created_at;
             }
+            if (!fresh.creator_id && previous.creator_id) {
+                fresh.creator_id = previous.creator_id;
+            }
             detailState.task = fresh;
         }
     };
@@ -728,7 +1074,7 @@ export function initTaskUI(app) {
         const trigger = detailState ? detailState.trigger : null;
         const taskId = detailState ? detailState.taskId : null;
         detailDirty = false;
-        detailFormBusy = false;
+        detailBusy = false;
         updateBeforeUnload();
         if (detailDialog) {
             closeDialog(detailDialog);
@@ -746,7 +1092,7 @@ export function initTaskUI(app) {
     };
 
     const requestCloseTaskDetail = async () => {
-        if (!detailDialog || !detailDialog.open || detailFormBusy) {
+        if (!detailDialog || !detailDialog.open || detailBusy) {
             return;
         }
         if (!detailDirty) {
@@ -755,7 +1101,7 @@ export function initTaskUI(app) {
         }
         const discard = await confirmDialog({
             title: "Закрыть окно задачи?",
-            message: "В форме редактирования есть несохранённые изменения. Закрыть окно без сохранения?",
+            message: "В форме есть несохранённые изменения. Закрыть окно без сохранения?",
             confirmLabel: "Закрыть без сохранения",
             cancelLabel: "Продолжить редактирование",
             danger: true,
@@ -770,7 +1116,7 @@ export function initTaskUI(app) {
             window.location.assign(`/tasks/${encodeURIComponent(taskId)}`);
             return;
         }
-        const { focusMove = false } = options;
+        const { focusMove = false, focusAssign = false, focusEdit = false } = options;
         if (detailRequest) {
             detailRequest.abort();
             detailRequest = null;
@@ -799,9 +1145,13 @@ export function initTaskUI(app) {
             task: initialTask ? { ...initialTask } : null,
             trigger: trigger instanceof HTMLElement ? trigger : document.activeElement,
             history: null,
+            editing: false,
+            moveOpen: false,
+            assignOpen: false,
+            creatorFallback: null,
             dirty: false,
         };
-        detailFormBusy = false;
+        detailBusy = false;
         detailDirty = false;
         updateBeforeUnload();
         setInlineError(detailError, "");
@@ -816,6 +1166,20 @@ export function initTaskUI(app) {
         }
         if (detailTitle) {
             detailTitle.textContent = initialTask ? initialTask.title : "Задача";
+            detailTitle.hidden = false;
+        }
+        if (editTitleInput) {
+            editTitleInput.hidden = true;
+            editTitleInput.value = initialTask ? initialTask.title : "";
+        }
+        if (editForm) {
+            editForm.hidden = true;
+        }
+        if (moveForm) {
+            moveForm.hidden = true;
+        }
+        if (assignForm) {
+            assignForm.hidden = true;
         }
         if (historyList) {
             historyList.replaceChildren();
@@ -843,6 +1207,7 @@ export function initTaskUI(app) {
             if (boardTask) {
                 Object.assign(boardTask, {
                     title: task.title,
+                    description: task.description || "",
                     priority: task.priority,
                     due_date: task.due_date || null,
                     assignee_member_id: task.assignee_member_id || null,
@@ -850,13 +1215,12 @@ export function initTaskUI(app) {
                     column_id: task.column_id,
                     position: task.position,
                     version: task.version,
+                    created_at: task.created_at,
+                    updated_at: task.updated_at,
+                    creator_id: task.creator_id,
                     completed_at: task.completed_at || null,
                     archived_at: task.archived_at || null,
                 });
-                boardTask.description = task.description || "";
-                boardTask.created_at = task.created_at;
-                boardTask.updated_at = task.updated_at;
-                boardTask.board_version = task.board_version;
                 detailState.task = boardTask;
             } else {
                 detailState.task = {
@@ -871,10 +1235,14 @@ export function initTaskUI(app) {
             if (detailContent) {
                 detailContent.hidden = false;
             }
-            populateTaskDetail({ resetEditValues: true });
+            populateTaskDetail({ resetEditValues: true, resetForms: true });
             loadHistory(1);
-            if (focusMove && moveSection && !moveSection.hidden && moveColumn) {
-                window.requestAnimationFrame(() => moveColumn.focus());
+            if (focusMove) {
+                window.requestAnimationFrame(() => openMoveForm({ focus: true }));
+            } else if (focusAssign) {
+                window.requestAnimationFrame(() => openAssignForm({ focus: true }));
+            } else if (focusEdit) {
+                window.requestAnimationFrame(() => enterEditMode({ focus: "description" }));
             }
         } catch (error) {
             if (error && error.name === "AbortError") {
@@ -909,29 +1277,62 @@ export function initTaskUI(app) {
         if (detailClose) {
             detailClose.addEventListener("click", requestCloseTaskDetail);
         }
+        if (detailTitle) {
+            detailTitle.addEventListener("click", () => {
+                if (detailState && canEditNow(detailState.task)) {
+                    enterEditMode({ focus: "description" });
+                }
+            });
+            detailTitle.addEventListener("keydown", (event) => {
+                if (
+                    (event.key === "Enter" || event.key === " ") &&
+                    detailState &&
+                    canEditNow(detailState.task)
+                ) {
+                    event.preventDefault();
+                    enterEditMode({ focus: "description" });
+                }
+            });
+        }
+        if (editStartButton) {
+            editStartButton.addEventListener("click", () => enterEditMode({ focus: "description" }));
+        }
+        if (editDescriptionButton) {
+            editDescriptionButton.addEventListener("click", () => {
+                enterEditMode({ focus: "description" });
+            });
+        }
+        if (editTitleInput) {
+            editTitleInput.addEventListener("input", () => {
+                if (detailState && detailState.editing) {
+                    detailDirty = true;
+                    updateBeforeUnload();
+                }
+            });
+        }
         if (editForm) {
             editForm.addEventListener("input", () => {
-                if (detailState && !editSection?.hidden) {
+                if (detailState && detailState.editing) {
                     detailDirty = true;
                     updateBeforeUnload();
                 }
             });
             editForm.addEventListener("submit", async (event) => {
                 event.preventDefault();
-                if (!detailState || !detailState.task || detailFormBusy) {
+                if (!detailState || !detailState.task || detailBusy) {
                     return;
                 }
                 if (!editForm.reportValidity()) {
                     return;
                 }
-                detailFormBusy = true;
+                detailBusy = true;
                 if (editSubmit) {
                     editSubmit.disabled = true;
                 }
                 setInlineError(editError, "");
                 const taskId = detailState.task.id;
                 const payload = {
-                    title: editTitle ? editTitle.value : "",
+                    title: editTitleInput ? editTitleInput.value : detailState.task.title,
                     description:
                         editDescription && editDescription.value !== ""
                             ? editDescription.value
@@ -955,9 +1356,9 @@ export function initTaskUI(app) {
                             priority: response.priority,
                             due_date: response.due_date || null,
                             version: response.version,
+                            updated_at: response.updated_at,
                             completed_at: response.completed_at || null,
                             archived_at: response.archived_at || null,
-                            updated_at: response.updated_at,
                         });
                     }
                     if (detailState) {
@@ -967,12 +1368,19 @@ export function initTaskUI(app) {
                             description: response.description || "",
                         };
                         detailDirty = false;
+                        detailState.dirty = false;
+                        detailState.editing = false;
                         updateBeforeUnload();
-                        populateTaskDetail({ resetEditValues: true });
+                        populateTaskDetail({ resetEditValues: true, resetForms: false });
+                        syncMoveForm({ force: false });
+                        syncAssignForm({ force: false });
                     }
                     app.renderBoard();
-                    showToast("Задача сохранена.", { type: "success" });
+                    showToast("Изменения сохранены.", { type: "success" });
                     loadHistory(1);
+                    if (editStartButton) {
+                        editStartButton.focus();
+                    }
                 } catch (error) {
                     if (error instanceof ApiError && error.status === 401) {
                         redirectToLogin();
@@ -982,7 +1390,8 @@ export function initTaskUI(app) {
                         await app.reloadBoardSafe();
                         syncDetailTaskFromBoard();
                         if (detailState) {
-                            populateTaskDetail({ resetEditValues: false });
+                            renderTaskProperties();
+                            setEditModeUi();
                         }
                         setInlineError(
                             editError,
@@ -995,21 +1404,125 @@ export function initTaskUI(app) {
                         );
                     }
                 } finally {
-                    detailFormBusy = false;
+                    detailBusy = false;
                     if (editSubmit) {
                         editSubmit.disabled = false;
                     }
                 }
             });
         }
+        if (editCancel) {
+            editCancel.addEventListener("click", requestCancelEdit);
+        }
 
+        if (moveColumn) {
+            moveColumn.addEventListener("change", updateMovePositionLimit);
+        }
+        if (moveToggle) {
+            moveToggle.addEventListener("click", () => {
+                if (!detailState) {
+                    return;
+                }
+                if (detailState.moveOpen) {
+                    closeMoveForm({ restoreFocus: false });
+                } else {
+                    openMoveForm({ focus: true });
+                }
+            });
+        }
+        if (moveCancel) {
+            moveCancel.addEventListener("click", () => closeMoveForm({ restoreFocus: true }));
+        }
+        if (moveForm) {
+            moveForm.addEventListener("submit", async (event) => {
+                event.preventDefault();
+                if (!detailState || !detailState.task || detailBusy) {
+                    return;
+                }
+                if (!moveForm.reportValidity()) {
+                    return;
+                }
+                const targetColumnId = moveColumn ? moveColumn.value : "";
+                const targetPositionRaw = movePosition ? movePosition.value : "";
+                const targetPosition = Number.parseInt(targetPositionRaw, 10);
+                if (!targetColumnId || !Number.isInteger(targetPosition) || targetPosition < 0) {
+                    setInlineError(moveError, "Укажите корректную колонку и позицию.");
+                    return;
+                }
+                detailBusy = true;
+                if (moveSubmit) {
+                    moveSubmit.disabled = true;
+                }
+                setInlineError(moveError, "");
+                const taskId = detailState.task.id;
+                try {
+                    await app.moveTaskFromForm(detailState.task, targetColumnId, targetPosition);
+                    syncDetailTaskFromBoard();
+                    if (detailState) {
+                        renderTaskProperties();
+                        syncMoveForm({ force: true });
+                        detailState.moveOpen = false;
+                        setMoveFormUi();
+                        if (!detailDirty) {
+                            syncEditFields();
+                        }
+                        syncAssignForm({ force: false });
+                        loadHistory(1);
+                    }
+                    showToast("Задача перемещена.", { type: "success" });
+                } catch (error) {
+                    if (error instanceof ApiError && error.status === 401) {
+                        redirectToLogin();
+                        return;
+                    }
+                    if (error instanceof ApiError && error.status === 409) {
+                        syncDetailTaskFromBoard();
+                        if (detailState) {
+                            renderTaskProperties();
+                            detailState.moveOpen = true;
+                            setMoveFormUi();
+                        }
+                        setInlineError(
+                            moveError,
+                            "Доска изменена другим пользователем. Актуальные данные загружены — проверьте колонку и позицию и повторите перемещение.",
+                        );
+                    } else {
+                        setInlineError(
+                            moveError,
+                            error instanceof Error ? error.message : "Не удалось переместить задачу.",
+                        );
+                    }
+                } finally {
+                    detailBusy = false;
+                    if (moveSubmit) {
+                        moveSubmit.disabled = false;
+                    }
+                }
+            });
+        }
+
+        if (assignToggle) {
+            assignToggle.addEventListener("click", () => {
+                if (!detailState) {
+                    return;
+                }
+                if (detailState.assignOpen) {
+                    closeAssignForm({ restoreFocus: false });
+                } else {
+                    openAssignForm({ focus: true });
+                }
+            });
+        }
+        if (assignCancel) {
+            assignCancel.addEventListener("click", () => closeAssignForm({ restoreFocus: true }));
+        }
         if (assignForm) {
             assignForm.addEventListener("submit", async (event) => {
                 event.preventDefault();
-                if (!detailState || !detailState.task || detailFormBusy) {
+                if (!detailState || !detailState.task || detailBusy) {
                     return;
                 }
-                detailFormBusy = true;
+                detailBusy = true;
                 if (assignSubmit) {
                     assignSubmit.disabled = true;
                 }
@@ -1044,7 +1557,14 @@ export function initTaskUI(app) {
                             assignee_label: app.memberLabel(response.assignee_member_id),
                             version: response.version,
                         };
-                        populateTaskDetail({ resetEditValues: false });
+                        renderTaskProperties();
+                        syncAssignForm({ force: true });
+                        detailState.assignOpen = false;
+                        setAssignFormUi();
+                        if (!detailDirty) {
+                            syncEditFields();
+                        }
+                        syncMoveForm({ force: false });
                     }
                     app.renderBoard();
                     showToast("Исполнитель сохранён.", { type: "success" });
@@ -1058,7 +1578,9 @@ export function initTaskUI(app) {
                         await app.reloadBoardSafe();
                         syncDetailTaskFromBoard();
                         if (detailState) {
-                            populateTaskDetail({ resetEditValues: false });
+                            renderTaskProperties();
+                            detailState.assignOpen = true;
+                            setAssignFormUi();
                         }
                         setInlineError(
                             assignError,
@@ -1071,7 +1593,7 @@ export function initTaskUI(app) {
                         );
                     }
                 } finally {
-                    detailFormBusy = false;
+                    detailBusy = false;
                     if (assignSubmit) {
                         assignSubmit.disabled = false;
                     }
@@ -1079,75 +1601,9 @@ export function initTaskUI(app) {
             });
         }
 
-        if (moveColumn) {
-            moveColumn.addEventListener("change", updateMovePositionLimit);
-        }
-        if (moveForm) {
-            moveForm.addEventListener("submit", async (event) => {
-                event.preventDefault();
-                if (!detailState || !detailState.task || detailFormBusy) {
-                    return;
-                }
-                if (!moveForm.reportValidity()) {
-                    return;
-                }
-                const targetColumnId = moveColumn ? moveColumn.value : "";
-                const targetPositionRaw = movePosition ? movePosition.value : "";
-                const targetPosition = Number.parseInt(targetPositionRaw, 10);
-                if (!targetColumnId || !Number.isInteger(targetPosition) || targetPosition < 0) {
-                    setInlineError(moveError, "Укажите корректную колонку и позицию.");
-                    return;
-                }
-                detailFormBusy = true;
-                if (moveSubmit) {
-                    moveSubmit.disabled = true;
-                }
-                setInlineError(moveError, "");
-                const taskId = detailState.task.id;
-                try {
-                    await app.moveTaskFromForm(
-                        detailState.task,
-                        targetColumnId,
-                        targetPosition,
-                    );
-                    syncDetailTaskFromBoard();
-                    if (detailState) {
-                        populateTaskDetail({ resetEditValues: false });
-                        loadHistory(1);
-                    }
-                    showToast("Задача перемещена.", { type: "success" });
-                } catch (error) {
-                    if (error instanceof ApiError && error.status === 401) {
-                        redirectToLogin();
-                        return;
-                    }
-                    if (error instanceof ApiError && error.status === 409) {
-                        syncDetailTaskFromBoard();
-                        if (detailState) {
-                            populateTaskDetail({ resetEditValues: false });
-                        }
-                        setInlineError(
-                            moveError,
-                            "Доска изменена другим пользователем. Актуальные данные загружены — проверьте колонку и позицию и повторите перемещение.",
-                        );
-                    } else {
-                        setInlineError(
-                            moveError,
-                            error instanceof Error ? error.message : "Не удалось переместить задачу.",
-                        );
-                    }
-                } finally {
-                    detailFormBusy = false;
-                    if (moveSubmit) {
-                        moveSubmit.disabled = false;
-                    }
-                }
-            });
-        }
-
         if (archiveButton) {
             archiveButton.addEventListener("click", async () => {
-                if (!detailState || !detailState.task || detailFormBusy) {
+                if (!detailState || !detailState.task || detailBusy) {
                     return;
                 }
                 const task = detailState.task;
@@ -1163,7 +1619,7 @@ export function initTaskUI(app) {
                 if (!confirmed) {
                     return;
                 }
-                detailFormBusy = true;
+                detailBusy = true;
                 archiveButton.disabled = true;
                 try {
                     await apiRequest(`/api/v1/tasks/${encodeURIComponent(task.id)}/archive`, {
@@ -1172,7 +1628,7 @@ export function initTaskUI(app) {
                         body: { expected_task_version: task.version },
                     });
                     detailDirty = false;
-                    detailFormBusy = false;
+                    detailBusy = false;
                     closeDetailNow();
                     await app.reloadBoardSafe();
                     showToast("Задача отправлена в архив.", { type: "success" });
@@ -1188,10 +1644,10 @@ export function initTaskUI(app) {
                     await app.reloadBoardSafe();
                     syncDetailTaskFromBoard();
                     if (detailState) {
-                        populateTaskDetail({ resetEditValues: false });
+                        renderTaskProperties();
                     }
                 } finally {
-                    detailFormBusy = false;
+                    detailBusy = false;
                     archiveButton.disabled = false;
                 }
             });
@@ -1199,11 +1655,11 @@ export function initTaskUI(app) {
 
         if (restoreButton) {
             restoreButton.addEventListener("click", async () => {
-                if (!detailState || !detailState.task || detailFormBusy) {
+                if (!detailState || !detailState.task || detailBusy) {
                     return;
                 }
                 const task = detailState.task;
-                detailFormBusy = true;
+                detailBusy = true;
                 restoreButton.disabled = true;
                 try {
                     await apiRequest(`/api/v1/tasks/${encodeURIComponent(task.id)}/restore`, {
@@ -1212,7 +1668,7 @@ export function initTaskUI(app) {
                         body: { expected_task_version: task.version },
                     });
                     detailDirty = false;
-                    detailFormBusy = false;
+                    detailBusy = false;
                     closeDetailNow();
                     await app.reloadBoardSafe();
                     showToast("Задача восстановлена.", { type: "success" });
@@ -1228,10 +1684,10 @@ export function initTaskUI(app) {
                     await app.reloadBoardSafe();
                     syncDetailTaskFromBoard();
                     if (detailState) {
-                        populateTaskDetail({ resetEditValues: false });
+                        renderTaskProperties();
                     }
                 } finally {
-                    detailFormBusy = false;
+                    detailBusy = false;
                     restoreButton.disabled = false;
                 }
             });
@@ -1239,7 +1695,7 @@ export function initTaskUI(app) {
 
         if (deleteButton) {
             deleteButton.addEventListener("click", async () => {
-                if (!detailState || !detailState.task || detailFormBusy) {
+                if (!detailState || !detailState.task || detailBusy) {
                     return;
                 }
                 const task = detailState.task;
@@ -1253,7 +1709,7 @@ export function initTaskUI(app) {
                 if (!confirmed) {
                     return;
                 }
-                detailFormBusy = true;
+                detailBusy = true;
                 deleteButton.disabled = true;
                 try {
                     await apiRequest(`/api/v1/tasks/${encodeURIComponent(task.id)}`, {
@@ -1262,7 +1718,7 @@ export function initTaskUI(app) {
                         body: { confirm: true, expected_task_version: task.version },
                     });
                     detailDirty = false;
-                    detailFormBusy = false;
+                    detailBusy = false;
                     closeDetailNow();
                     await app.reloadBoardSafe();
                     showToast("Задача удалена.", { type: "success" });
@@ -1276,16 +1732,16 @@ export function initTaskUI(app) {
                         { type: "error" },
                     );
                     if (error instanceof ApiError && error.status === 404) {
-                        detailFormBusy = false;
+                        detailBusy = false;
                         closeDetailNow();
                     }
                     await app.reloadBoardSafe();
                     syncDetailTaskFromBoard();
                     if (detailState) {
-                        populateTaskDetail({ resetEditValues: false });
+                        renderTaskProperties();
                     }
                 } finally {
-                    detailFormBusy = false;
+                    detailBusy = false;
                     deleteButton.disabled = false;
                 }
             });
@@ -1371,7 +1827,7 @@ export function initTaskUI(app) {
             info.append(titleLink);
             const meta = createElement("div", "archive-item-meta");
             const priority = app.state.priorityLabels[item.priority] || item.priority;
-            meta.append(createElement("span", "priority-badge priority-" + item.priority, priority));
+            meta.append(createElement("span", `priority-badge priority-${item.priority}`, priority));
             if (item.due_date) {
                 meta.append(createElement("span", "", `Срок: ${formatShortDate(item.due_date)}`));
             }

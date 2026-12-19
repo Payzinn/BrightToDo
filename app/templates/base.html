@@ -30,14 +30,18 @@
                             <path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
                         </svg>
                     </button>
+                    <a class="mobile-topbar-brand" href="/dashboard" aria-label="BrightToDo — в личный кабинет">
+                        <span class="brand-mark" aria-hidden="true">B</span>
+                        <span>BrightToDo</span>
+                    </a>
                     <div class="topbar-context" aria-label="Текущий раздел">
                         {% if nav_company %}
-                            <a class="crumb-link" href="/companies/{{ nav_company.id }}">{{ nav_company.name }}</a>
+                            <a class="crumb-link" href="/companies/{{ nav_company.id }}" title="{{ nav_company.name }}">{{ nav_company.name }}</a>
                             {% if nav_current_project_id %}
                                 {% for nav_project in nav_projects %}
                                     {% if nav_project.id == nav_current_project_id %}
                                         <span class="crumb-sep" aria-hidden="true">/</span>
-                                        <a class="crumb-link" href="/projects/{{ nav_project.id }}">{{ nav_project.name }}</a>
+                                        <a class="crumb-link" href="/projects/{{ nav_project.id }}" title="{{ nav_project.name }}">{{ nav_project.name }}</a>
                                     {% endif %}
                                 {% endfor %}
                             {% endif %}
@@ -46,8 +50,7 @@
                         {% endif %}
                     </div>
                     <div class="topbar-user">
-                        <span class="avatar avatar-small" aria-hidden="true">{{ (current_user.display_name or current_user.email or "П")[:1]|upper }}</span>
-                        <span class="topbar-user-name">{{ current_user.display_name or "Профиль" }}</span>
+                        <span class="avatar avatar-small" role="img" aria-label="Профиль: {{ current_user.display_name or 'Пользователь' }}" title="{{ current_user.display_name or 'Профиль' }}">{{ (current_user.display_name or current_user.email or "П")[:1]|upper }}</span>
                     </div>
                 </header>
                 <main class="page-main" id="main-content">

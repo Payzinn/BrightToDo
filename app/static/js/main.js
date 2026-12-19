@@ -1,9 +1,11 @@
 import { initProjectBoard } from "./board.js";
-import { initCopyButtons, initSidebar } from "./ui.js";
+import { initCopyButtons, initFloatingMenus, initProjectDialogs, initSidebar } from "./ui.js";
 
 function initApp() {
     document.body.classList.add("js-ready");
     initSidebar();
+    initFloatingMenus();
+    initProjectDialogs();
     initCopyButtons();
     initProjectBoard();
 }

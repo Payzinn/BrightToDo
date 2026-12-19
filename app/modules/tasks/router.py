@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Query, Request, Response, status
@@ -69,6 +70,59 @@ CHANGE_LABELS: dict[str, str] = {
     "completed_at": "Время завершения",
     "archived_at": "Время архивации",
 }
+
+
+PRIORITY_LABELS: dict[str, str] = {
+    "low": "Низкий",
+    "normal": "Обычный",
+    "high": "Высокий",
+    "urgent": "Срочный",
+}
+
+
+def _format_change_date(value: object) -> str:
+    if not isinstance(value, str) or not value:
+        return "—"
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return value
+    if len(value) == 10:
+        return parsed.strftime("%d.%m.%Y")
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(UTC)
+    return parsed.strftime("%d.%m.%Y %H:%M UTC")
+
+
+def _format_history_changes(
+    changes: dict[str, object],
+    columns_by_id: dict[str, str],
+    members_by_id: dict[str, str],
+) -> list[tuple[str, str]]:
+    rows: list[tuple[str, str]] = []
+    for key, value in changes.items():
+        if key == "position":
+            continue
+        label = CHANGE_LABELS.get(key, key)
+        if key == "column_id":
+            text = columns_by_id.get(str(value), "—")
+        elif key == "assignee_member_id":
+            text = "Не назначен" if value is None else members_by_id.get(str(value), "Участник")
+        elif key == "priority":
+            text = PRIORITY_LABELS.get(str(value), str(value))
+        elif key == "due_date":
+            text = _format_change_date(value)
+        elif key in ("completed_at", "archived_at"):
+            text = _format_change_date(value)
+        elif key == "description":
+            raw = str(value) if value is not None else "—"
+            text = raw if len(raw) <= 80 else f"{raw[:77]}…"
+        elif value is None or value == "":
+            text = "—"
+        else:
+            text = str(value)
+        rows.append((label, text))
+    return rows
 
 
 def _task_response(task, board_version: int) -> TaskResponse:
@@ -295,6 +349,14 @@ async def task_page(
         ),
         None,
     )
+    creator_label = next(
+        (
+            member.display_label
+            for member in members_page.items
+            if member.user_id == task_access.task.creator_id
+        ),
+        None,
+    )
     can_move = task_access.can(Permission.TASK_MOVE.value) or (
         task_access.can(Permission.TASK_MOVE_ASSIGNED.value)
         and task_access.task.assignee_member_id == task_access.member_id
@@ -306,6 +368,19 @@ async def task_page(
         active="task",
         current_project_id=task_access.project_access.project.id,
     )
+    columns_by_id = {str(column.id): column.name for column in columns}
+    members_by_id = {str(member.id): member.display_label for member in members_page.items}
+    history_entries = [
+        {
+            "event": event,
+            "changes": _format_history_changes(
+                event.changes,
+                columns_by_id,
+                members_by_id,
+            ),
+        }
+        for event in history.items
+    ]
     return render_page(
         request,
         "task.html",
@@ -314,6 +389,7 @@ async def task_page(
             "access": task_access,
             "task": task_access.task,
             "assignee_label": assignee_label,
+            "creator_label": creator_label,
             "success_message": (
                 "Изменения сохранены." if request.query_params.get("updated") == "1" else None
             ),
@@ -321,6 +397,7 @@ async def task_page(
             "columns": columns,
             "current_column": current_column,
             "history": history,
+            "history_entries": history_entries,
             "history_page": history_page,
             "history_total_pages": max(
                 1,
@@ -334,12 +411,7 @@ async def task_page(
             "project_archived": (task_access.project_access.project.archived_at is not None),
             "event_labels": EVENT_LABELS,
             "change_labels": CHANGE_LABELS,
-            "priority_labels": {
-                "low": "Низкий",
-                "normal": "Обычный",
-                "high": "Высокий",
-                "urgent": "Срочный",
-            },
+            "priority_labels": PRIORITY_LABELS,
             **nav_context,
         },
     )

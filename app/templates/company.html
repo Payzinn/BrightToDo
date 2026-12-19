@@ -3,22 +3,40 @@
 {% block title %}{{ company.name }} — BrightToDo{% endblock %}
 
 {% block content %}
-<div class="page-header">
+{% set section_titles = {
+    "overview": company.name,
+    "projects": "Проекты",
+    "members": "Участники",
+    "roles": "Роли и права",
+    "invitations": "Приглашения",
+    "settings": "Настройки компании"
+} %}
+<div class="page-header company-header">
     <div>
-        <p class="eyebrow">Компания</p>
-        <h1>{{ company.name }}</h1>
-        {% if company.description %}
-            <p class="lead">{{ company.description }}</p>
+        <p class="eyebrow">
+            {% if section == "overview" %}
+                Компания
+            {% else %}
+                <a href="/companies/{{ company.id }}">{{ company.name }}</a>
+            {% endif %}
+        </p>
+        <h1>{{ section_titles.get(section, company.name) }}</h1>
+        {% if section == "overview" and company.description %}
+            <p class="lead company-description">{{ company.description }}</p>
         {% endif %}
         <div class="meta-row">
-            <span class="badge badge-role">Ваша роль: {{ access.role.name }}</span>
-            {% if access.is_owner %}<span class="badge badge-owner">владелец</span>{% endif %}
+            <span class="company-role">Ваша роль: <strong>{{ access.role.name }}</strong></span>
         </div>
     </div>
     <div class="page-header-actions">
-        <a class="button button-secondary" href="/dashboard">← Все компании</a>
-        {% if can_create_project %}
+        {% if section in ("overview", "projects") and can_create_project %}
             <a class="button" href="/companies/{{ company.id }}/projects/new">Создать проект</a>
+        {% endif %}
+        {% if section == "overview" and not access.is_owner %}
+            <form class="inline-form" method="post" action="/companies/{{ company.id }}/leave">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="button button-secondary" type="submit">Выйти из компании</button>
+            </form>
         {% endif %}
     </div>
 </div>
@@ -27,68 +45,304 @@
     <div class="alert alert-success" role="status">{{ success_message }}</div>
 {% endif %}
 
-{% if created_invitation_link %}
-    <div class="alert alert-success invitation-created" role="status">
-        <p>Ссылка-приглашение создана. Скопируйте её сейчас — повторно она не показывается:</p>
-        <div class="copy-row">
-            <input
-                class="copy-field"
-                type="text"
-                readonly
-                value="{{ created_invitation_link }}"
-                aria-label="Ссылка-приглашение"
-                data-copy-source
-            >
-            <button class="button button-secondary button-small" type="button" data-copy-button>Скопировать</button>
-        </div>
-    </div>
-{% endif %}
-
-<div class="company-layout">
-    <div class="company-main">
-        {% if can_view_projects or can_create_project %}
-            <section class="card panel" id="projects">
-                <div class="section-header">
-                    <div>
-                        <h2>Проекты</h2>
-                        <p class="muted">Доски задач, доступные участникам компании.</p>
-                    </div>
-                    {% if can_create_project %}
-                        <a class="button button-secondary button-small" href="/companies/{{ company.id }}/projects/new">
-                            Создать проект
-                        </a>
-                    {% endif %}
+{% if section == "overview" %}
+    {% if can_view_projects or can_create_project %}
+        <section class="card panel" id="projects">
+            <div class="section-header">
+                <div>
+                    <h2>Проекты</h2>
+                    <p class="muted">Доски задач, доступные участникам компании.</p>
                 </div>
-                {% if projects %}
-                    <ul class="project-grid">
-                        {% for project in projects %}
-                            <li class="project-card">
-                                <div class="project-card-head">
-                                    <h3>{{ project.name }}</h3>
-                                    <div class="badge-row">
-                                        {% if project.visibility == "private" %}
-                                            <span class="badge">закрытый</span>
-                                        {% else %}
-                                            <span class="badge">открытый</span>
-                                        {% endif %}
-                                        {% if project.archived_at %}<span class="badge badge-warn">в архиве</span>{% endif %}
-                                    </div>
-                                </div>
-                                {% if project.description %}
-                                    <p class="muted">{{ project.description }}</p>
-                                {% endif %}
-                                <a class="button button-secondary button-small" href="/projects/{{ project.id }}">Открыть</a>
-                            </li>
-                        {% endfor %}
-                    </ul>
-                {% else %}
-                    <div class="empty-state empty-state-compact">
-                        <p class="muted">Доступных проектов пока нет.</p>
-                    </div>
+                {% if can_view_projects %}
+                    <a class="button button-secondary button-small" href="/companies/{{ company.id }}?section=projects">Все проекты</a>
                 {% endif %}
-            </section>
+            </div>
+            {% if projects %}
+                <ul class="project-grid">
+                    {% for project in projects[:4] %}
+                        <li class="project-card">
+                            <div class="project-card-head">
+                                <h3>{{ project.name }}</h3>
+                                <div class="badge-row">
+                                    {% if project.visibility == "private" %}
+                                        <span class="badge">закрытый</span>
+                                    {% else %}
+                                        <span class="badge">открытый</span>
+                                    {% endif %}
+                                    {% if project.archived_at %}<span class="badge badge-warn">в архиве</span>{% endif %}
+                                </div>
+                            </div>
+                            {% if project.description %}
+                                <p class="muted project-card-description">{{ project.description }}</p>
+                            {% endif %}
+                            <a class="button button-secondary button-small" href="/projects/{{ project.id }}">Открыть</a>
+                        </li>
+                    {% endfor %}
+                </ul>
+            {% else %}
+                <div class="empty-state empty-state-compact">
+                    <p class="muted">Доступных проектов пока нет.</p>
+                </div>
+            {% endif %}
+        </section>
+    {% endif %}
+{% elif section == "projects" %}
+    <section class="card panel" id="projects">
+        {% if projects %}
+            <ul class="project-grid">
+                {% for project in projects %}
+                    <li class="project-card">
+                        <div class="project-card-head">
+                            <h3>{{ project.name }}</h3>
+                            <div class="badge-row">
+                                {% if project.visibility == "private" %}
+                                    <span class="badge">закрытый</span>
+                                {% else %}
+                                    <span class="badge">открытый</span>
+                                {% endif %}
+                                {% if project.archived_at %}<span class="badge badge-warn">в архиве</span>{% endif %}
+                            </div>
+                        </div>
+                        {% if project.description %}
+                            <p class="muted project-card-description">{{ project.description }}</p>
+                        {% endif %}
+                        <a class="button button-secondary button-small" href="/projects/{{ project.id }}">Открыть</a>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <div class="empty-state empty-state-compact">
+                <p class="muted">Доступных проектов пока нет.</p>
+            </div>
+        {% endif %}
+    </section>
+{% elif section == "members" %}
+    <section class="card panel" id="members">
+        <div class="section-header">
+            <div>
+                <h2>Участники</h2>
+                <p class="muted">Всего: {{ members_page.total }}</p>
+            </div>
+        </div>
+        {% if members_page.items %}
+            <ul class="item-list">
+                {% for member in members_page.items %}
+                    <li class="item-row member-row">
+                        <div class="member-info">
+                            <span class="avatar" aria-hidden="true">{{ member.display_label[:1]|upper }}</span>
+                            <div>
+                                <div class="item-title">
+                                    {{ member.display_label }}
+                                    {% if member.is_self %}<span class="badge">вы</span>{% endif %}
+                                    {% if member.is_owner %}<span class="badge badge-owner">владелец</span>{% endif %}
+                                </div>
+                                <div class="muted">Роль: {{ member.role_name }}</div>
+                            </div>
+                        </div>
+                        {% if member.id in manageable_member_ids %}
+                            <div class="row-actions">
+                                {% if can_assign_role and assignable_roles %}
+                                    <form
+                                        class="inline-form"
+                                        method="post"
+                                        action="/companies/{{ company.id }}/members/{{ member.id }}/role"
+                                    >
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                        <label class="sr-only" for="role_{{ member.id }}">Новая роль</label>
+                                        <select id="role_{{ member.id }}" name="role_id">
+                                            {% for role in assignable_roles %}
+                                                <option value="{{ role.id }}" {% if role.id == member.role_id %}selected{% endif %}>
+                                                    {{ role.name }}
+                                                </option>
+                                            {% endfor %}
+                                        </select>
+                                        <button class="button button-secondary button-small" type="submit">
+                                            Изменить роль
+                                        </button>
+                                    </form>
+                                {% endif %}
+                                {% if can_remove_member %}
+                                    <form
+                                        class="inline-form"
+                                        method="post"
+                                        action="/companies/{{ company.id }}/members/{{ member.id }}/remove"
+                                    >
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                        <button class="button button-danger button-small" type="submit">
+                                            Исключить
+                                        </button>
+                                    </form>
+                                {% endif %}
+                            </div>
+                        {% endif %}
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p class="muted">Участников пока нет.</p>
+        {% endif %}
+        {% if members_page.total_pages > 1 %}
+            <nav class="pagination" aria-label="Страницы участников">
+                {% if members_page.has_previous %}
+                    <a class="button button-secondary button-small" href="/companies/{{ company.id }}?section=members&members_page={{ members_page.page - 1 }}#members">← Назад</a>
+                {% endif %}
+                <span>Страница {{ members_page.page }} из {{ members_page.total_pages }}</span>
+                {% if members_page.has_next %}
+                    <a class="button button-secondary button-small" href="/companies/{{ company.id }}?section=members&members_page={{ members_page.page + 1 }}#members">Вперёд →</a>
+                {% endif %}
+            </nav>
+        {% endif %}
+    </section>
+{% elif section == "roles" %}
+    <section class="card panel" id="roles">
+        <div class="section-header">
+            <div>
+                <h2>Роли и права</h2>
+                <p class="muted">Системные и пользовательские роли компании.</p>
+            </div>
+            {% if can_create_role %}
+                <a class="button button-secondary button-small" href="/companies/{{ company.id }}/roles/new">
+                    Создать роль
+                </a>
+            {% endif %}
+        </div>
+        <ul class="item-list">
+            {% for role in roles %}
+                <li class="item-row">
+                    <div>
+                        <div class="item-title">
+                            {{ role.name }}
+                            {% if role.is_system %}<span class="badge">системная</span>{% endif %}
+                        </div>
+                        <div class="muted">
+                            {% if role.permission_labels %}
+                                {{ role.permission_labels|join(", ") }}
+                            {% else %}
+                                Без разрешений
+                            {% endif %}
+                        </div>
+                    </div>
+                    {% if can_edit_role and role.system_key != "owner" %}
+                        <div class="row-actions">
+                            <a
+                                class="button button-secondary button-small"
+                                href="/companies/{{ company.id }}/roles/{{ role.id }}/edit"
+                            >
+                                Изменить
+                            </a>
+                            {% if can_delete_role and not role.is_system %}
+                                <form
+                                    class="inline-form"
+                                    method="post"
+                                    action="/companies/{{ company.id }}/roles/{{ role.id }}/delete"
+                                >
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                    <button class="button button-danger button-small" type="submit">
+                                        Удалить
+                                    </button>
+                                </form>
+                            {% endif %}
+                        </div>
+                    {% endif %}
+                </li>
+            {% endfor %}
+        </ul>
+    </section>
+{% elif section == "invitations" %}
+    <section class="card panel" id="invitations">
+        <div class="section-header">
+            <div>
+                <h2>Приглашения</h2>
+                <p class="muted">Ссылка действует 24 часа и используется один раз.</p>
+            </div>
+        </div>
+        {% if created_invitation_link %}
+            <div class="alert alert-success invitation-created" role="status">
+                <p>Ссылка-приглашение создана. Скопируйте её сейчас — повторно она не показывается:</p>
+                <div class="copy-row">
+                    <input
+                        class="copy-field"
+                        type="text"
+                        readonly
+                        value="{{ created_invitation_link }}"
+                        aria-label="Ссылка-приглашение"
+                        data-copy-source
+                    >
+                    <button class="button button-secondary button-small" type="button" data-copy-button>Скопировать</button>
+                </div>
+            </div>
+        {% endif %}
+        {% if assignable_roles %}
+            <form class="form form-inline-card" method="post" action="/companies/{{ company.id }}/invitations">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <div class="field">
+                    <label for="invite_role">Роль для приглашаемого</label>
+                    <select id="invite_role" name="role_id" required>
+                        {% for role in assignable_roles %}
+                            <option value="{{ role.id }}">{{ role.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <button class="button" type="submit">Создать приглашение</button>
+            </form>
+        {% else %}
+            <p class="muted">Нет доступных для назначения ролей.</p>
         {% endif %}
 
+        {% if invitations_page.items %}
+            <ul class="item-list">
+                {% for invitation in invitations_page.items %}
+                    <li class="item-row">
+                        <div>
+                            <div class="item-title">
+                                Роль: {{ invitation.role_name }}
+                                {% if invitation.status == "active" %}
+                                    <span class="badge badge-active">активно</span>
+                                {% elif invitation.status == "used" %}
+                                    <span class="badge">использовано</span>
+                                {% elif invitation.status == "revoked" %}
+                                    <span class="badge">отозвано</span>
+                                {% else %}
+                                    <span class="badge">истекло</span>
+                                {% endif %}
+                            </div>
+                            <div class="muted">
+                                Действует до: {{ invitation.expires_at.strftime("%d.%m.%Y %H:%M") }}
+                                · Автор: {{ invitation.inviter_label }}
+                            </div>
+                        </div>
+                        {% if invitation.status == "active" %}
+                            <form
+                                class="inline-form"
+                                method="post"
+                                action="/companies/{{ company.id }}/invitations/{{ invitation.id }}/revoke"
+                            >
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                                <button class="button button-secondary button-small" type="submit">
+                                    Отозвать
+                                </button>
+                            </form>
+                        {% endif %}
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p class="muted">Приглашений пока нет.</p>
+        {% endif %}
+        {% if invitations_page.total_pages > 1 %}
+            <nav class="pagination" aria-label="Страницы приглашений">
+                {% if invitations_page.has_previous %}
+                    <a class="button button-secondary button-small" href="/companies/{{ company.id }}?section=invitations&invitations_page={{ invitations_page.page - 1 }}#invitations">← Назад</a>
+                {% endif %}
+                <span>Страница {{ invitations_page.page }} из {{ invitations_page.total_pages }}</span>
+                {% if invitations_page.has_next %}
+                    <a class="button button-secondary button-small" href="/companies/{{ company.id }}?section=invitations&invitations_page={{ invitations_page.page + 1 }}#invitations">Вперёд →</a>
+                {% endif %}
+            </nav>
+        {% endif %}
+    </section>
+{% elif section == "settings" %}
+    <div class="settings-layout">
         {% if can_edit_company %}
             <section class="card panel" id="company-settings">
                 <div class="section-header">
@@ -127,242 +381,16 @@
             </section>
         {% endif %}
 
-        {% if can_view_members and members_page %}
-            <section class="card panel" id="members">
-                <div class="section-header">
-                    <div>
-                        <h2>Участники</h2>
-                        <p class="muted">Всего: {{ members_page.total }}</p>
-                    </div>
-                </div>
-                {% if members_page.items %}
-                    <ul class="item-list">
-                        {% for member in members_page.items %}
-                            <li class="item-row member-row">
-                                <div class="member-info">
-                                    <span class="avatar" aria-hidden="true">{{ member.display_label[:1]|upper }}</span>
-                                    <div>
-                                        <div class="item-title">
-                                            {{ member.display_label }}
-                                            {% if member.is_self %}<span class="badge">вы</span>{% endif %}
-                                            {% if member.is_owner %}<span class="badge badge-owner">владелец</span>{% endif %}
-                                        </div>
-                                        <div class="muted">Роль: {{ member.role_name }}</div>
-                                    </div>
-                                </div>
-                                {% if member.id in manageable_member_ids %}
-                                    <div class="row-actions">
-                                        {% if can_assign_role and assignable_roles %}
-                                            <form
-                                                class="inline-form"
-                                                method="post"
-                                                action="/companies/{{ company.id }}/members/{{ member.id }}/role"
-                                            >
-                                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                                                <label class="sr-only" for="role_{{ member.id }}">Новая роль</label>
-                                                <select id="role_{{ member.id }}" name="role_id">
-                                                    {% for role in assignable_roles %}
-                                                        <option value="{{ role.id }}" {% if role.id == member.role_id %}selected{% endif %}>
-                                                            {{ role.name }}
-                                                        </option>
-                                                    {% endfor %}
-                                                </select>
-                                                <button class="button button-secondary button-small" type="submit">
-                                                    Изменить роль
-                                                </button>
-                                            </form>
-                                        {% endif %}
-                                        {% if can_remove_member %}
-                                            <form
-                                                class="inline-form"
-                                                method="post"
-                                                action="/companies/{{ company.id }}/members/{{ member.id }}/remove"
-                                            >
-                                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                                                <button class="button button-danger button-small" type="submit">
-                                                    Исключить
-                                                </button>
-                                            </form>
-                                        {% endif %}
-                                    </div>
-                                {% endif %}
-                            </li>
-                        {% endfor %}
-                    </ul>
-                {% else %}
-                    <p class="muted">Участников пока нет.</p>
-                {% endif %}
-                {% if members_page.total_pages > 1 %}
-                    <nav class="pagination" aria-label="Страницы участников">
-                        {% if members_page.has_previous %}
-                            <a class="button button-secondary button-small" href="/companies/{{ company.id }}?members_page={{ members_page.page - 1 }}&invitations_page={{ invitations_page.page if invitations_page else 1 }}#members">← Назад</a>
-                        {% endif %}
-                        <span>Страница {{ members_page.page }} из {{ members_page.total_pages }}</span>
-                        {% if members_page.has_next %}
-                            <a class="button button-secondary button-small" href="/companies/{{ company.id }}?members_page={{ members_page.page + 1 }}&invitations_page={{ invitations_page.page if invitations_page else 1 }}#members">Вперёд →</a>
-                        {% endif %}
-                    </nav>
-                {% endif %}
-            </section>
-        {% endif %}
-
-        {% if can_view_roles %}
-            <section class="card panel" id="roles">
-                <div class="section-header">
-                    <div>
-                        <h2>Роли и права</h2>
-                        <p class="muted">Системные и пользовательские роли компании.</p>
-                    </div>
-                    {% if can_create_role %}
-                        <a class="button button-secondary button-small" href="/companies/{{ company.id }}/roles/new">
-                            Создать роль
-                        </a>
-                    {% endif %}
-                </div>
-                <ul class="item-list">
-                    {% for role in roles %}
-                        <li class="item-row">
-                            <div>
-                                <div class="item-title">
-                                    {{ role.name }}
-                                    {% if role.is_system %}<span class="badge">системная</span>{% endif %}
-                                </div>
-                                <div class="muted">
-                                    {% if role.permission_labels %}
-                                        {{ role.permission_labels|join(", ") }}
-                                    {% else %}
-                                        Без разрешений
-                                    {% endif %}
-                                </div>
-                            </div>
-                            {% if can_edit_role and role.system_key != "owner" %}
-                                <div class="row-actions">
-                                    <a
-                                        class="button button-secondary button-small"
-                                        href="/companies/{{ company.id }}/roles/{{ role.id }}/edit"
-                                    >
-                                        Изменить
-                                    </a>
-                                    {% if can_delete_role and not role.is_system %}
-                                        <form
-                                            class="inline-form"
-                                            method="post"
-                                            action="/companies/{{ company.id }}/roles/{{ role.id }}/delete"
-                                        >
-                                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                                            <button class="button button-danger button-small" type="submit">
-                                                Удалить
-                                            </button>
-                                        </form>
-                                    {% endif %}
-                                </div>
-                            {% endif %}
-                        </li>
-                    {% endfor %}
-                </ul>
-            </section>
-        {% endif %}
-
-        {% if can_invite and invitations_page %}
-            <section class="card panel" id="invitations">
-                <div class="section-header">
-                    <div>
-                        <h2>Приглашения</h2>
-                        <p class="muted">Ссылка действует 24 часа и используется один раз.</p>
-                    </div>
-                </div>
-                {% if assignable_roles %}
-                    <form class="form form-inline-card" method="post" action="/companies/{{ company.id }}/invitations">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                        <div class="field">
-                            <label for="invite_role">Роль для приглашаемого</label>
-                            <select id="invite_role" name="role_id" required>
-                                {% for role in assignable_roles %}
-                                    <option value="{{ role.id }}">{{ role.name }}</option>
-                                {% endfor %}
-                            </select>
-                        </div>
-                        <button class="button" type="submit">Создать приглашение</button>
-                    </form>
-                {% else %}
-                    <p class="muted">Нет доступных для назначения ролей.</p>
-                {% endif %}
-
-                {% if invitations_page.items %}
-                    <ul class="item-list">
-                        {% for invitation in invitations_page.items %}
-                            <li class="item-row">
-                                <div>
-                                    <div class="item-title">
-                                        Роль: {{ invitation.role_name }}
-                                        {% if invitation.status == "active" %}
-                                            <span class="badge badge-active">активно</span>
-                                        {% elif invitation.status == "used" %}
-                                            <span class="badge">использовано</span>
-                                        {% elif invitation.status == "revoked" %}
-                                            <span class="badge">отозвано</span>
-                                        {% else %}
-                                            <span class="badge">истекло</span>
-                                        {% endif %}
-                                    </div>
-                                    <div class="muted">
-                                        Действует до: {{ invitation.expires_at.strftime("%d.%m.%Y %H:%M") }}
-                                        · Автор: {{ invitation.inviter_label }}
-                                    </div>
-                                </div>
-                                {% if invitation.status == "active" %}
-                                    <form
-                                        class="inline-form"
-                                        method="post"
-                                        action="/companies/{{ company.id }}/invitations/{{ invitation.id }}/revoke"
-                                    >
-                                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                                        <button class="button button-secondary button-small" type="submit">
-                                            Отозвать
-                                        </button>
-                                    </form>
-                                {% endif %}
-                            </li>
-                        {% endfor %}
-                    </ul>
-                {% else %}
-                    <p class="muted">Приглашений пока нет.</p>
-                {% endif %}
-                {% if invitations_page.total_pages > 1 %}
-                    <nav class="pagination" aria-label="Страницы приглашений">
-                        {% if invitations_page.has_previous %}
-                            <a class="button button-secondary button-small" href="/companies/{{ company.id }}?invitations_page={{ invitations_page.page - 1 }}&members_page={{ members_page.page if members_page else 1 }}#invitations">← Назад</a>
-                        {% endif %}
-                        <span>Страница {{ invitations_page.page }} из {{ invitations_page.total_pages }}</span>
-                        {% if invitations_page.has_next %}
-                            <a class="button button-secondary button-small" href="/companies/{{ company.id }}?invitations_page={{ invitations_page.page + 1 }}&members_page={{ members_page.page if members_page else 1 }}#invitations">Вперёд →</a>
-                        {% endif %}
-                    </nav>
-                {% endif %}
-            </section>
-        {% endif %}
-    </div>
-
-    <aside class="company-aside">
-        {% if not access.is_owner %}
-            <section class="card panel panel-compact">
-                <h2>Выход из компании</h2>
-                <p class="muted">Вы можете выйти из компании в любой момент.</p>
-                <form class="inline-form" method="post" action="/companies/{{ company.id }}/leave">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                    <button class="button button-secondary" type="submit">Выйти из компании</button>
-                </form>
-            </section>
-        {% else %}
-            <section class="card panel panel-compact">
+        {% if access.is_owner %}
+            <section class="card panel" id="transfer-ownership">
                 <h2>Передача владения</h2>
-                {% if members_page and members_page.items|length > 1 %}
+                {% if transfer_members|length > 1 %}
                     <form class="form" method="post" action="/companies/{{ company.id }}/transfer">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                         <div class="field">
                             <label for="transfer_member">Новый владелец</label>
                             <select id="transfer_member" name="member_id" required>
-                                {% for member in members_page.items %}
+                                {% for member in transfer_members %}
                                     {% if not member.is_owner %}
                                         <option value="{{ member.id }}">{{ member.display_label }}</option>
                                     {% endif %}
@@ -391,7 +419,7 @@
                 {% endif %}
             </section>
 
-            <section class="card panel panel-compact panel-danger">
+            <section class="card panel danger-zone" id="delete-company">
                 <h2>Удаление компании</h2>
                 <p class="muted">Действие необратимо: будут удалены проекты, задачи и данные компании.</p>
                 <form class="form" method="post" action="/companies/{{ company.id }}/delete">
@@ -424,6 +452,6 @@
                 </form>
             </section>
         {% endif %}
-    </aside>
-</div>
+    </div>
+{% endif %}
 {% endblock %}
