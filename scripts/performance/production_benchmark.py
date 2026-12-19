@@ -212,6 +212,10 @@ class DockerStatsSampler:
         with self._lock:
             return len(self.samples)
 
+    def phase_count(self, phase: str) -> int:
+        with self._lock:
+            return sum(1 for sample in self.samples if sample["phase"] == phase)
+
     def stop(self) -> None:
         self._stop.set()
         if self._thread is not None:
@@ -379,16 +383,18 @@ class Observer:
         await self.client.aclose()
 
 
-async def wait_phase_sample(
-    sampler: DockerStatsSampler, phase: str, marker: int, timeout: float = 10.0
+async def wait_phase_samples(
+    sampler: DockerStatsSampler, phase: str, minimum: int, timeout: float = 25.0
 ) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        with sampler._lock:
-            if any(sample["phase"] == phase for sample in sampler.samples[marker:]):
-                return
-        await asyncio.sleep(0.05)
-    raise RuntimeError(f"Не получен docker stats для фазы {phase}")
+        if sampler.phase_count(phase) >= minimum:
+            return
+        await asyncio.sleep(0.1)
+    raise RuntimeError(
+        f"Не набрано {minimum} снимков docker stats для фазы {phase} "
+        f"(есть {sampler.phase_count(phase)})."
+    )
 
 
 async def run_checks(base_url: str, ca_file: str, login_email: str, login_password: str):
@@ -459,6 +465,8 @@ async def run_tier(
     ca_file: str,
     ssl_context: ssl.SSLContext,
     state: dict[str, Any],
+    sampler: DockerStatsSampler,
+    phase: str,
 ) -> dict[str, Any]:
     profile = state["projects"]["100"]
     project_id = profile["project_id"]
@@ -521,18 +529,20 @@ async def run_tier(
         if failures:
             raise RuntimeError(f"Ошибка подключения WS на тарифе {tier}: {failures[:3]}")
 
-        action_order = [
+        action_cycle = [
             ("edit", sample_task_ids[0]),
             ("move", sample_task_ids[0]),
             ("edit", sample_task_ids[1]),
             ("move", sample_task_ids[1]),
         ]
+        max_actions = 16
         http_latencies: list[float] = []
         event_latencies: list[float] = []
         missing_events = 0
         statuses: list[int] = []
         try:
-            for index, (kind, task_id) in enumerate(action_order):
+            for index in range(max_actions):
+                kind, task_id = action_cycle[index % len(action_cycle)]
                 started = time.perf_counter()
                 if kind == "edit":
                     response = await action_client.patch(
@@ -593,8 +603,9 @@ async def run_tier(
                     else:
                         event_latencies.append((received_at - started) * 1000.0)
                 await asyncio.gather(*(observer.wait_idle(timeout=60.0) for observer in observers))
-                if index < len(action_order) - 1:
-                    await asyncio.sleep(0.4)
+                if index >= 3 and sampler.phase_count(phase) >= 3:
+                    break
+                await asyncio.sleep(0.35)
         finally:
             await asyncio.gather(
                 *(observer.close() for observer in observers), return_exceptions=True
@@ -773,16 +784,16 @@ def render_markdown(result: dict[str, Any]) -> str:
             "",
             "#### Потребление контейнеров (docker stats)",
             "",
-            "| Фаза | Контейнер | CPU avg/max, % | RAM max, MiB | Net RX/TX, MiB | "
+            "| Фаза | Контейнер | Сэмплов | CPU avg/max, % | RAM max, MiB | Net RX/TX, MiB | "
             "Block R/W, MiB | PIDs |",
-            "|---|---|---|---:|---|---|---:|",
+            "|---|---|---:|---|---:|---|---|---:|",
         ]
     )
     for phase in result["stats"]:
         for service in ("postgres", "app", "caddy"):
             row = result["stats"][phase][service]
             lines.append(
-                f"| {phase} | {service} | "
+                f"| {phase} | {service} | {row['samples']} | "
                 f"{row['cpu_avg_percent']:.2f}/{row['cpu_max_percent']:.2f} | "
                 f"{row['mem_max_mb']:.1f} | "
                 f"{_mib(row['net_rx_bytes'])}/{_mib(row['net_tx_bytes'])} | "
@@ -851,13 +862,12 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     errors = 0
     try:
         for phase in phases:
-            marker = sampler.count()
             sampler.set_phase(phase)
-            await wait_phase_sample(sampler, phase, marker)
             if phase == "idle":
-                await asyncio.sleep(2.2)
+                await wait_phase_samples(sampler, phase, 3)
             elif phase == "after":
-                await asyncio.sleep(2.8)
+                await asyncio.sleep(2.0)
+                await wait_phase_samples(sampler, phase, 3)
             else:
                 tier = int(phase)
                 print(f"[production] tier={tier} start", flush=True)
@@ -867,17 +877,21 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
                     ca_file=args.ca_file,
                     ssl_context=ssl_context,
                     state=state,
+                    sampler=sampler,
+                    phase=phase,
                 )
                 errors += int(result["errors"])
                 tier_results.append(result)
                 print(
-                    f"[production] tier={tier} http_p95={result['http_ms']['p95_ms']}ms "
+                    f"[production] tier={tier} actions={result['actions_ok']} "
+                    f"http_p95={result['http_ms']['p95_ms']}ms "
                     f"event_p95={result['event_ms']['p95_ms']}ms "
                     f"get_p95={result['observer_board_get_ms']['p95_ms']}ms "
                     f"gets={result['observer_get_total']} errors={result['errors']}",
                     flush=True,
                 )
-                await asyncio.sleep(0.4)
+                await wait_phase_samples(sampler, phase, 3)
+                await asyncio.sleep(0.3)
         extended = await extended_board_check(
             base_url=args.base_url, ca_file=args.ca_file, state=state
         )
