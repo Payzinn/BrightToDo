@@ -44,6 +44,32 @@ def run_async() -> Callable[[Awaitable[T]], T]:
     return _run
 
 
+@pytest.fixture
+def project_database(
+    test_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    run_async: Callable[[Awaitable[T]], T],
+) -> str:
+    from alembic.config import Config
+
+    from alembic import command
+    from tests.db_guard import reset_test_database_schema
+    from tests.project_support import ALEMBIC_INI, CSRF_SECRET
+
+    monkeypatch.setenv("DATABASE_URL", test_database_url)
+    monkeypatch.setenv("APP_ENV", "testing")
+    monkeypatch.setenv("SESSION_COOKIE_SECURE", "false")
+    monkeypatch.setenv("CSRF_SECRET", CSRF_SECRET)
+    monkeypatch.setenv("SESSION_COOKIE_NAME", "brighttodo_session")
+    monkeypatch.setenv("CSRF_COOKIE_NAME", "brighttodo_csrf")
+    monkeypatch.setenv("SESSION_TTL_SECONDS", "604800")
+    monkeypatch.setenv("LOGIN_RATE_LIMIT_MAX_ATTEMPTS", "20")
+    monkeypatch.setenv("LOGIN_RATE_LIMIT_WINDOW_SECONDS", "900")
+    run_async(reset_test_database_schema(test_database_url))
+    command.upgrade(Config(str(ALEMBIC_INI)), "head")
+    return test_database_url
+
+
 @pytest.fixture(autouse=True)
 def _cleanup_global_state() -> Iterator[None]:
     from app.db.session import dispose_engine
