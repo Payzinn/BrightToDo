@@ -22,7 +22,10 @@ import psycopg
 from psycopg.types.json import Jsonb
 from sqlalchemy.engine import make_url
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = next(
+    (parent for parent in Path(__file__).resolve().parents if (parent / "app").is_dir()),
+    Path.cwd(),
+)
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
