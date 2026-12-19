@@ -21,6 +21,9 @@ from app.modules.projects.models import Project, ProjectMember
 from app.modules.tasks.dependencies import TaskAccess
 from app.modules.tasks.models import Task, TaskEvent
 from app.modules.tasks.schemas import (
+    ArchivedTaskListResponse,
+    ArchivedTaskSummary,
+    MovedTaskResult,
     TaskArchiveRequest,
     TaskAssignRequest,
     TaskCreate,
@@ -757,7 +760,7 @@ async def _move_within_column(
         rows = list(
             (
                 await db.execute(
-                    select(Task.id, Task.position)
+                    select(Task.id, Task.position, Task.version)
                     .where(
                         Task.column_id == source_column_id,
                         Task.archived_at.is_(None),
@@ -768,19 +771,29 @@ async def _move_within_column(
             ).all()
         )
         mapping: dict[uuid.UUID, int] = {}
-        for row_id, position in rows:
+        old_versions = {row_id: version for row_id, _position, version in rows}
+        for row_id, position, _version in rows:
             if row_id == task.id:
                 mapping[row_id] = new_index
             elif old_index < new_index:
                 mapping[row_id] = position - 1
             else:
                 mapping[row_id] = position + 1
+        affected_tasks = [
+            MovedTaskResult(
+                id=row_id,
+                column_id=source_column_id,
+                position=mapping[row_id],
+                version=old_versions[row_id] + 1,
+            )
+            for row_id in mapping
+        ]
         changes: dict[str, object] = {"position": new_index}
     else:
         rows = list(
             (
                 await db.execute(
-                    select(Task.id, Task.position)
+                    select(Task.id, Task.position, Task.version)
                     .where(
                         Task.column_id == source_column_id,
                         Task.archived_at.is_(None),
@@ -789,7 +802,7 @@ async def _move_within_column(
                 )
             ).all()
         )
-        ordered_ids = [row_id for row_id, _position in rows]
+        ordered_ids = [row_id for row_id, _position, _version in rows]
         old_index = ordered_ids.index(task.id)
         new_index = data.target_position
         if old_index == new_index:
@@ -805,12 +818,22 @@ async def _move_within_column(
             )
         ordered_ids.pop(old_index)
         ordered_ids.insert(new_index, task.id)
-        old_positions = {row_id: position for row_id, position in rows}
+        old_positions = {row_id: position for row_id, position, _version in rows}
+        old_versions = {row_id: version for row_id, _position, version in rows}
         mapping = {
             row_id: index
             for index, row_id in enumerate(ordered_ids)
             if row_id == task.id or old_positions[row_id] != index
         }
+        affected_tasks = [
+            MovedTaskResult(
+                id=row_id,
+                column_id=source_column_id,
+                position=mapping[row_id],
+                version=old_versions[row_id] + 1,
+            )
+            for row_id in mapping
+        ]
         changes = {"position": new_index}
     try:
         await _apply_task_position_mapping(db, mapping, now=now)
@@ -843,6 +866,7 @@ async def _move_within_column(
         column_id=task.column_id,
         position=new_index,
         completed_at=task.completed_at,
+        affected_tasks=affected_tasks,
     )
 
 
@@ -894,12 +918,12 @@ async def _move_between_columns(
                     Task.position >= new_index,
                 )
             )
-        rows: list[tuple[uuid.UUID, uuid.UUID, int]] = []
+        rows: list[tuple[uuid.UUID, uuid.UUID, int, int]] = []
         if conditions:
             rows = list(
                 (
                     await db.execute(
-                        select(Task.id, Task.column_id, Task.position)
+                        select(Task.id, Task.column_id, Task.position, Task.version)
                         .where(
                             Task.archived_at.is_(None),
                             or_(*conditions),
@@ -909,7 +933,11 @@ async def _move_between_columns(
                 ).all()
             )
         mapping: dict[uuid.UUID, int] = {task.id: new_index}
-        for row_id, column_id, position in rows:
+        old_columns = {task.id: source_column_id}
+        old_versions = {task.id: task.version}
+        for row_id, column_id, position, version in rows:
+            old_columns[row_id] = column_id
+            old_versions[row_id] = version
             if column_id == source_column_id:
                 mapping[row_id] = position - 1
             else:
@@ -918,7 +946,7 @@ async def _move_between_columns(
         rows = list(
             (
                 await db.execute(
-                    select(Task.id, Task.column_id, Task.position)
+                    select(Task.id, Task.column_id, Task.position, Task.version)
                     .where(
                         Task.column_id.in_([source_column_id, target_column.id]),
                         Task.archived_at.is_(None),
@@ -929,21 +957,25 @@ async def _move_between_columns(
         )
         source_rows = [
             (row_id, position)
-            for row_id, column_id, position in rows
+            for row_id, column_id, position, _version in rows
             if column_id == source_column_id
         ]
         target_rows = [
             (row_id, position)
-            for row_id, column_id, position in rows
+            for row_id, column_id, position, _version in rows
             if column_id == target_column.id
         ]
         source_ids = [row_id for row_id, _position in source_rows]
         target_ids = [row_id for row_id, _position in target_rows]
         new_index = data.target_position
-        old_positions = {row_id: position for row_id, position in source_rows + target_rows}
+        old_positions = {row_id: position for row_id, _column_id, position, _version in rows}
+        old_columns = {row_id: column_id for row_id, column_id, _position, _version in rows}
+        old_versions = {row_id: version for row_id, _column_id, _position, version in rows}
         new_target_order = target_ids[:new_index] + [task.id] + target_ids[new_index:]
         source_remaining_ids = [row_id for row_id in source_ids if row_id != task.id]
         mapping = {task.id: new_index}
+        old_columns[task.id] = target_column.id
+        old_versions[task.id] = task.version
         for index, row_id in enumerate(new_target_order):
             if row_id == task.id:
                 continue
@@ -952,6 +984,15 @@ async def _move_between_columns(
         for index, row_id in enumerate(source_remaining_ids):
             if old_positions[row_id] != index:
                 mapping[row_id] = index
+    affected_tasks = [
+        MovedTaskResult(
+            id=row_id,
+            column_id=(target_column.id if row_id == task.id else old_columns[row_id]),
+            position=mapping[row_id],
+            version=old_versions[row_id] + 1,
+        )
+        for row_id in mapping
+    ]
     changes: dict[str, object] = {
         "column_id": target_column.id,
         "position": new_index,
@@ -1000,6 +1041,7 @@ async def _move_between_columns(
         column_id=target_column.id,
         position=new_index,
         completed_at=response_completed_at,
+        affected_tasks=affected_tasks,
     )
 
 
@@ -1287,6 +1329,91 @@ async def reconcile_assignments_for_members(
         ):
             invalid_rows.append((task_id, board_id))
     await _clear_assignment_rows(db, invalid_rows, actor_id=actor_id)
+
+
+async def list_archived_tasks(
+    db: AsyncSession,
+    project_access: ProjectAccess,
+    *,
+    limit: int = DEFAULT_EVENT_PAGE_SIZE,
+    offset: int = 0,
+) -> ArchivedTaskListResponse:
+    if not project_access.can(Permission.TASK_VIEW.value):
+        raise PermissionDeniedError()
+    if limit < 1 or limit > MAX_EVENT_PAGE_SIZE:
+        raise CompanyError("Некорректный размер страницы", status_code=422)
+    if offset < 0:
+        raise CompanyError("Некорректное смещение", status_code=422)
+    base_filters = (
+        Board.project_id == project_access.project.id,
+        Task.archived_at.is_not(None),
+    )
+    total = int(
+        await db.scalar(
+            select(func.count())
+            .select_from(Task)
+            .join(Board, Board.id == Task.board_id)
+            .where(*base_filters)
+        )
+        or 0
+    )
+    result = await db.execute(
+        select(
+            Task.id,
+            Task.column_id,
+            Task.title,
+            Task.priority,
+            Task.due_date,
+            Task.assignee_member_id,
+            Task.position,
+            Task.version,
+            Task.completed_at,
+            Task.archived_at,
+            User.display_name,
+            User.email,
+        )
+        .join(Board, Board.id == Task.board_id)
+        .outerjoin(CompanyMember, CompanyMember.id == Task.assignee_member_id)
+        .outerjoin(User, User.id == CompanyMember.user_id)
+        .where(*base_filters)
+        .order_by(Task.archived_at.desc(), Task.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    items: list[ArchivedTaskSummary] = []
+    for (
+        task_id,
+        column_id,
+        title,
+        priority,
+        due_date,
+        assignee_member_id,
+        position,
+        version,
+        completed_at,
+        archived_at,
+        display_name,
+        email,
+    ) in result.all():
+        assignee_label = None
+        if assignee_member_id is not None and email:
+            assignee_label = display_name or mask_email(email)
+        items.append(
+            ArchivedTaskSummary(
+                id=task_id,
+                column_id=column_id,
+                title=title,
+                priority=priority,
+                due_date=due_date,
+                assignee_member_id=assignee_member_id,
+                assignee_label=assignee_label,
+                position=position,
+                version=version,
+                completed_at=completed_at,
+                archived_at=archived_at,
+            )
+        )
+    return ArchivedTaskListResponse(items=items, total=total, limit=limit, offset=offset)
 
 
 async def list_board_columns(

@@ -10,6 +10,7 @@ from starlette.datastructures import FormData
 from app.core.config import (
     get_session_cookie_secure,
 )
+from app.core.navigation import build_sidebar_context
 from app.core.templating import templates
 from app.db.session import get_session
 from app.modules.auth.csrf import (
@@ -47,6 +48,7 @@ from app.modules.companies.schemas import (
     RoleCreateData,
     RoleIdData,
     RoleUpdateData,
+    UserCompanyResponse,
 )
 from app.modules.companies.service import (
     CompanyAccess,
@@ -64,6 +66,7 @@ from app.modules.companies.service import (
     list_company_invitations,
     list_company_members,
     list_company_roles,
+    list_user_companies,
     remove_member,
     revoke_invitation,
     transfer_ownership,
@@ -203,6 +206,23 @@ def _can_manage_member(access: CompanyAccess, member) -> bool:
     return permissions_are_strict_subset(member.role_permissions, access.permissions)
 
 
+@router.get("/api/v1/companies", response_model=list[UserCompanyResponse])
+async def list_user_companies_api(
+    current_user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_session)],
+) -> list[UserCompanyResponse]:
+    companies = await list_user_companies(db, current_user.id)
+    return [
+        UserCompanyResponse(
+            id=company.id,
+            name=company.name,
+            role_name=company.role_name,
+            is_owner=company.is_owner,
+        )
+        for company in companies
+    ]
+
+
 @router.get("/companies")
 async def companies_index() -> Response:
     return _redirect("/dashboard")
@@ -212,11 +232,17 @@ async def companies_index() -> Response:
 async def company_new_page(
     request: Request,
     current_user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_session)],
 ) -> Response:
+    nav_context = await build_sidebar_context(
+        db,
+        current_user,
+        active="company-new",
+    )
     return _render_page(
         request,
         "company_new.html",
-        context={"current_user": current_user},
+        context={"current_user": current_user, **nav_context},
     )
 
 
@@ -305,6 +331,13 @@ async def company_page(
     can_view_projects = access.can(Permission.PROJECT_VIEW.value)
     can_create_project = access.can(Permission.PROJECT_CREATE.value)
     projects = await list_accessible_projects(db, access) if can_view_projects else []
+    nav_context = await build_sidebar_context(
+        db,
+        current_user,
+        company_access=access,
+        projects=projects,
+        active="company",
+    )
     response = _render_page(
         request,
         "company.html",
@@ -331,6 +364,7 @@ async def company_page(
             "can_invite": access.can(Permission.MEMBER_INVITE.value),
             "success_message": success_message,
             "created_invitation_link": created_invitation_link,
+            **nav_context,
         },
     )
     if created_token:
@@ -414,11 +448,18 @@ async def role_new_page(
     request: Request,
     company_id: uuid.UUID,
     current_user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_session)],
     access: Annotated[
         CompanyAccess,
         Depends(require_permission(Permission.ROLE_CREATE.value)),
     ],
 ) -> Response:
+    nav_context = await build_sidebar_context(
+        db,
+        current_user,
+        company_access=access,
+        active="roles",
+    )
     return _render_page(
         request,
         "role_form.html",
@@ -429,6 +470,7 @@ async def role_new_page(
             "selected_permissions": frozenset(),
             "permission_groups": PERMISSION_GROUPS,
             "form_name": "",
+            **nav_context,
         },
     )
 
@@ -474,6 +516,12 @@ async def role_edit_page(
     ],
 ) -> Response:
     role = await get_role_view(db, company_id, role_id)
+    nav_context = await build_sidebar_context(
+        db,
+        current_user,
+        company_access=access,
+        active="roles",
+    )
     return _render_page(
         request,
         "role_form.html",
@@ -484,6 +532,7 @@ async def role_edit_page(
             "selected_permissions": role.permissions,
             "permission_groups": PERMISSION_GROUPS,
             "form_name": role.name,
+            **nav_context,
         },
     )
 

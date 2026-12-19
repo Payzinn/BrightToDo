@@ -4,6 +4,7 @@ from fastapi import APIRouter, Body, Depends, Query, Request, Response, status
 from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.navigation import build_sidebar_context
 from app.core.web import (
     form_string,
     read_form,
@@ -20,6 +21,7 @@ from app.modules.companies.service import list_company_members
 from app.modules.projects.dependencies import ProjectAccessDep
 from app.modules.tasks.dependencies import TaskAccessDep
 from app.modules.tasks.schemas import (
+    ArchivedTaskListResponse,
     TaskArchiveRequest,
     TaskAssignRequest,
     TaskCreate,
@@ -35,6 +37,7 @@ from app.modules.tasks.service import (
     assign_task,
     create_task,
     delete_task,
+    list_archived_tasks,
     list_board_columns,
     list_task_history,
     move_task,
@@ -196,6 +199,24 @@ async def delete_task_api(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.get(
+    "/api/v1/projects/{project_id}/archive/tasks",
+    response_model=ArchivedTaskListResponse,
+)
+async def archived_tasks_api(
+    project_access: ProjectAccessDep,
+    db: Annotated[AsyncSession, Depends(get_session)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> ArchivedTaskListResponse:
+    return await list_archived_tasks(
+        db,
+        project_access,
+        limit=limit,
+        offset=offset,
+    )
+
+
 @router.get("/api/v1/tasks/{task_id}/history", response_model=TaskHistoryResponse)
 async def task_history_api(
     task_access: TaskAccessDep,
@@ -278,6 +299,13 @@ async def task_page(
         task_access.can(Permission.TASK_MOVE_ASSIGNED.value)
         and task_access.task.assignee_member_id == task_access.member_id
     )
+    nav_context = await build_sidebar_context(
+        db,
+        current_user,
+        company_access=task_access.project_access.company_access,
+        active="task",
+        current_project_id=task_access.project_access.project.id,
+    )
     return render_page(
         request,
         "task.html",
@@ -306,6 +334,13 @@ async def task_page(
             "project_archived": (task_access.project_access.project.archived_at is not None),
             "event_labels": EVENT_LABELS,
             "change_labels": CHANGE_LABELS,
+            "priority_labels": {
+                "low": "Низкий",
+                "normal": "Обычный",
+                "high": "Высокий",
+                "urgent": "Срочный",
+            },
+            **nav_context,
         },
     )
 

@@ -45,6 +45,13 @@ def _parse_uuid(value: object, message: str) -> uuid.UUID:
         raise ValueError(message) from exc
 
 
+class UserCompanyResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    role_name: str
+    is_owner: bool
+
+
 class CompanyData(BaseModel):
     name: str
     description: str | None = None

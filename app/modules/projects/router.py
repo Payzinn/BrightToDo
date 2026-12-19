@@ -5,6 +5,7 @@ from fastapi import APIRouter, Body, Depends, Query, Request, Response, status
 from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.navigation import build_sidebar_context
 from app.core.web import (
     form_string,
     read_form,
@@ -15,12 +16,13 @@ from app.core.web import (
 )
 from app.db.session import get_session
 from app.modules.auth.dependencies import ApiCsrf, CurrentUser
+from app.modules.boards.schemas import BoardResponse, BoardTaskSummary
 from app.modules.boards.service import get_board_state
 from app.modules.companies.dependencies import require_permission
 from app.modules.companies.exceptions import PermissionDeniedError
 from app.modules.companies.permissions import Permission
 from app.modules.companies.service import CompanyAccess, list_company_members
-from app.modules.projects.dependencies import ProjectAccessDep
+from app.modules.projects.dependencies import ProjectAccess, ProjectAccessDep
 from app.modules.projects.schemas import (
     ProjectCreate,
     ProjectDeleteRequest,
@@ -43,6 +45,85 @@ from app.modules.projects.service import (
 )
 
 router = APIRouter()
+
+PRIORITY_LABELS: dict[str, str] = {
+    "low": "Низкий",
+    "normal": "Обычный",
+    "high": "Высокий",
+    "urgent": "Срочный",
+}
+
+
+def _task_page_item(task: BoardTaskSummary) -> dict[str, object]:
+    return {
+        "id": str(task.id),
+        "column_id": str(task.column_id),
+        "title": task.title,
+        "priority": task.priority,
+        "due_date": task.due_date.isoformat() if task.due_date is not None else None,
+        "assignee_member_id": (
+            str(task.assignee_member_id) if task.assignee_member_id is not None else None
+        ),
+        "assignee_label": task.assignee_label,
+        "position": task.position,
+        "version": task.version,
+        "completed_at": task.completed_at.isoformat() if task.completed_at is not None else None,
+        "archived_at": None,
+    }
+
+
+def _project_page_data(
+    project,
+    access: ProjectAccess,
+    board: BoardResponse | None,
+    company_members,
+) -> dict[str, object]:
+    project_archived = project.archived_at is not None
+    permissions = {
+        "viewTasks": access.can(Permission.TASK_VIEW.value),
+        "createTask": (
+            board is not None and not project_archived and access.can(Permission.TASK_CREATE.value)
+        ),
+        "editTask": access.can(Permission.TASK_EDIT.value),
+        "deleteTask": access.can(Permission.TASK_DELETE.value),
+        "assignTask": access.can(Permission.TASK_ASSIGN.value),
+        "moveAll": access.can(Permission.TASK_MOVE.value),
+        "moveAssigned": access.can(Permission.TASK_MOVE_ASSIGNED.value),
+        "manageColumns": not project_archived and access.can(Permission.PROJECT_EDIT.value),
+    }
+    columns: list[dict[str, object]] = []
+    if board is not None:
+        for column in board.columns:
+            columns.append(
+                {
+                    "id": str(column.id),
+                    "name": column.name,
+                    "position": column.position,
+                    "is_completed": column.is_completed,
+                    "tasks": [_task_page_item(task) for task in column.tasks],
+                }
+            )
+    return {
+        "projectId": str(project.id),
+        "companyId": str(project.company_id),
+        "projectName": project.name,
+        "boardId": str(board.id) if board is not None else None,
+        "boardVersion": board.version if board is not None else None,
+        "projectArchived": project_archived,
+        "currentMemberId": str(access.member_id),
+        "permissions": permissions,
+        "columns": columns,
+        "members": [
+            {
+                "id": str(member.id),
+                "label": member.display_label,
+                "roleName": member.role_name,
+                "isSelf": member.is_self,
+            }
+            for member in company_members
+        ],
+        "priorityLabels": PRIORITY_LABELS,
+    }
 
 
 @router.get(
@@ -177,15 +258,26 @@ async def remove_project_member_api(
 async def project_new_page(
     request: Request,
     current_user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_session)],
     access: Annotated[
         CompanyAccess,
         Depends(require_permission(Permission.PROJECT_CREATE.value)),
     ],
 ) -> Response:
+    nav_context = await build_sidebar_context(
+        db,
+        current_user,
+        company_access=access,
+        active="project-new",
+    )
     return render_page(
         request,
         "project_new.html",
-        context={"current_user": current_user, "company": access.company},
+        context={
+            "current_user": current_user,
+            "company": access.company,
+            **nav_context,
+        },
     )
 
 
@@ -221,6 +313,7 @@ async def project_page(
 ) -> Response:
     if not access.can(Permission.PROJECT_VIEW.value):
         raise PermissionDeniedError()
+    project = access.project
     board = await get_board_state(db, access) if access.can(Permission.TASK_VIEW.value) else None
     project_members = (
         await list_project_members(db, access) if access.project.visibility == "private" else []
@@ -230,6 +323,13 @@ async def project_page(
         access.company_access,
         page=1,
         page_size=200,
+    )
+    nav_context = await build_sidebar_context(
+        db,
+        current_user,
+        company_access=access.company_access,
+        active="project",
+        current_project_id=project.id,
     )
     return render_page(
         request,
@@ -246,6 +346,9 @@ async def project_page(
             "can_create_task": access.can(Permission.TASK_CREATE.value),
             "can_assign_task": access.can(Permission.TASK_ASSIGN.value),
             "can_manage_members": access.can(Permission.PROJECT_EDIT.value),
+            "page_data": _project_page_data(project, access, board, members_page.items),
+            "priority_labels": PRIORITY_LABELS,
+            **nav_context,
         },
     )
 

@@ -11,6 +11,7 @@ from app.core.config import (
     get_session_cookie_secure,
     get_session_ttl_seconds,
 )
+from app.core.navigation import build_sidebar_context
 from app.core.templating import templates
 from app.db.session import get_session
 from app.modules.auth.csrf import (
@@ -320,6 +321,13 @@ async def _render_dashboard(
         ),
         None,
     )
+    nav_context = await build_sidebar_context(
+        db,
+        current_user,
+        companies=companies,
+        active="dashboard",
+        lazy_companies=True,
+    )
     context: dict[str, object] = {
         "current_user": current_user,
         "companies": companies,
@@ -328,6 +336,7 @@ async def _render_dashboard(
         "display_name_value": (
             current_user.display_name or "" if display_name_value is None else display_name_value
         ),
+        **nav_context,
     }
     return _render_page(
         request,

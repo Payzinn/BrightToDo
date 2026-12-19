@@ -124,6 +124,13 @@ class TaskResponse(BaseModel):
     board_version: int = 0
 
 
+class MovedTaskResult(BaseModel):
+    id: uuid.UUID
+    column_id: uuid.UUID
+    position: int
+    version: int
+
+
 class TaskMoveResponse(BaseModel):
     task_id: uuid.UUID
     project_id: uuid.UUID
@@ -133,6 +140,28 @@ class TaskMoveResponse(BaseModel):
     column_id: uuid.UUID
     position: int
     completed_at: datetime | None
+    affected_tasks: list[MovedTaskResult] = Field(default_factory=list)
+
+
+class ArchivedTaskSummary(BaseModel):
+    id: uuid.UUID
+    column_id: uuid.UUID
+    title: str
+    priority: Priority
+    due_date: date | None = None
+    assignee_member_id: uuid.UUID | None = None
+    assignee_label: str | None = None
+    position: int
+    version: int
+    completed_at: datetime | None = None
+    archived_at: datetime
+
+
+class ArchivedTaskListResponse(BaseModel):
+    items: list[ArchivedTaskSummary]
+    total: int
+    limit: int
+    offset: int
 
 
 class TaskEventResponse(BaseModel):
