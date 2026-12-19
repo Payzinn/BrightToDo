@@ -19,6 +19,8 @@ const PRIORITY_CLASSES = [
     "priority-border-high",
     "priority-border-urgent",
 ];
+const BOARD_SYNC_COALESCE_MS = 60;
+const BOARD_SYNC_MAX_WAIT_MS = 250;
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 function createElement(tag, className, text) {
@@ -300,15 +302,17 @@ export function initProjectBoard() {
         }
     };
 
-    const applyCardDataset = (card, task) => {
+    const applyCardDataset = (card, task, { includePositionVersion = true } = {}) => {
         const values = {
-            version: String(task.version),
-            position: String(task.position),
             priority: task.priority || "normal",
             assigneeId: task.assignee_member_id || "",
             dueDate: task.due_date || "",
             completedAt: task.completed_at || "",
         };
+        if (includePositionVersion) {
+            values.version = String(task.version);
+            values.position = String(task.position);
+        }
         for (const [key, value] of Object.entries(values)) {
             if (card.dataset[key] !== value) {
                 card.dataset[key] = value;
@@ -365,7 +369,9 @@ export function initProjectBoard() {
     const updateTaskCard = (card, task, todayIso, forceRefresh) => {
         const previous = card.__taskSnapshot || null;
         const next = snapshotCardState(task);
-        applyCardDataset(card, task);
+        // data-version и data-position нужны только для начальной гидратации из HTML;
+        // при каждом синхронном обновлении не переписываем их у всех карточек.
+        applyCardDataset(card, task, { includePositionVersion: false });
 
         if (!previous || previous.canDrag !== next.canDrag || forceRefresh) {
             const grip = card.querySelector("[data-drag-handle]");
@@ -414,10 +420,19 @@ export function initProjectBoard() {
             }
         }
         for (const className of PRIORITY_CLASSES) {
-            card.classList.toggle(className, className === `priority-border-${next.priority}`);
+            const shouldHave = className === `priority-border-${next.priority}`;
+            if (card.classList.contains(className) !== shouldHave) {
+                card.classList.toggle(className, shouldHave);
+            }
         }
-        card.classList.toggle("is-completed", Boolean(next.completed_at));
-        card.classList.toggle("is-pending", Boolean(next.pending));
+        const shouldBeCompleted = Boolean(next.completed_at);
+        if (card.classList.contains("is-completed") !== shouldBeCompleted) {
+            card.classList.toggle("is-completed", shouldBeCompleted);
+        }
+        const shouldBePending = Boolean(next.pending);
+        if (card.classList.contains("is-pending") !== shouldBePending) {
+            card.classList.toggle("is-pending", shouldBePending);
+        }
         card.__taskSnapshot = next;
     };
 
@@ -564,7 +579,10 @@ export function initProjectBoard() {
             title.textContent = column.name;
             title.title = column.name;
         }
-        columnEl.setAttribute("aria-label", `Колонка ${column.name}`);
+        const columnLabel = `Колонка ${column.name}`;
+        if (columnEl.getAttribute("aria-label") !== columnLabel) {
+            columnEl.setAttribute("aria-label", columnLabel);
+        }
         const badge = header.querySelector("[data-column-completed-badge]");
         if (column.is_completed && !badge) {
             const newBadge = createElement("span", "column-completed-icon");
@@ -583,7 +601,10 @@ export function initProjectBoard() {
             if (menu) {
                 const summary = menu.querySelector(":scope > summary");
                 if (summary) {
-                    summary.setAttribute("aria-label", `Действия колонки ${column.name}`);
+                    const summaryLabel = `Действия колонки ${column.name}`;
+                    if (summary.getAttribute("aria-label") !== summaryLabel) {
+                        summary.setAttribute("aria-label", summaryLabel);
+                    }
                 }
                 const toggle = menu.querySelector("[data-column-toggle-completed]");
                 if (toggle) {
@@ -634,20 +655,35 @@ export function initProjectBoard() {
             addButton.remove();
         }
         if (addButton) {
-            addButton.dataset.columnId = column.id;
-            addButton.hidden = column.tasks.length === 0;
+            if (addButton.dataset.columnId !== column.id) {
+                addButton.dataset.columnId = column.id;
+            }
+            if (addButton.hidden !== (column.tasks.length === 0)) {
+                addButton.hidden = column.tasks.length === 0;
+            }
         }
-        if (emptyState) {
+        if (emptyState && emptyState.hidden !== (column.tasks.length > 0)) {
             emptyState.hidden = column.tasks.length > 0;
         }
         columnEl.__canCreate = canCreate;
     };
 
     const syncColumnElement = (columnEl, column, index, totalColumns, todayIso, forceRefresh) => {
-        columnEl.dataset.position = String(column.position);
-        columnEl.dataset.isCompleted = column.is_completed ? "true" : "false";
-        columnEl.classList.toggle("is-completed-column", Boolean(column.is_completed));
-        columnEl.classList.toggle("is-pending", state.pendingColumnIds.has(column.id));
+        const positionValue = String(column.position);
+        if (columnEl.dataset.position !== positionValue) {
+            columnEl.dataset.position = positionValue;
+        }
+        const completedValue = column.is_completed ? "true" : "false";
+        if (columnEl.dataset.isCompleted !== completedValue) {
+            columnEl.dataset.isCompleted = completedValue;
+        }
+        if (columnEl.classList.contains("is-completed-column") !== Boolean(column.is_completed)) {
+            columnEl.classList.toggle("is-completed-column", Boolean(column.is_completed));
+        }
+        const pendingValue = state.pendingColumnIds.has(column.id);
+        if (columnEl.classList.contains("is-pending") !== pendingValue) {
+            columnEl.classList.toggle("is-pending", pendingValue);
+        }
         syncColumnHeader(columnEl, column, index, totalColumns);
         syncColumnControls(columnEl, column);
 
@@ -656,7 +692,9 @@ export function initProjectBoard() {
             return;
         }
         const desiredCards = [];
+        const desiredIds = new Set();
         for (const task of column.tasks) {
+            desiredIds.add(task.id);
             let card = cardElements.get(task.id);
             if (!card) {
                 card = createTaskCard(task);
@@ -666,7 +704,15 @@ export function initProjectBoard() {
             }
             desiredCards.push(card);
         }
-        const existingCards = Array.from(tasksContainer.querySelectorAll(":scope > .task-card"));
+        const initialExistingCards = Array.from(
+            tasksContainer.querySelectorAll(":scope > .task-card")
+        );
+        for (const existingCard of initialExistingCards) {
+            if (!desiredIds.has(existingCard.dataset.taskId || "")) {
+                existingCard.remove();
+            }
+        }
+        const existingCards = initialExistingCards.filter((card) => card.isConnected);
         let nextExisting = existingCards[0] || null;
         const emptyState = tasksContainer.querySelector("[data-column-empty]");
         for (const card of desiredCards) {
@@ -711,56 +757,71 @@ export function initProjectBoard() {
                 }
                 const card = cardElements.get(task.id);
                 if (card) {
-                    card.classList.toggle("is-filtered", !visible);
+                    const shouldHide = !visible;
+                    if (card.classList.contains("is-filtered") !== shouldHide) {
+                        card.classList.toggle("is-filtered", shouldHide);
+                    }
                 }
             }
             const countElement = columnEl.querySelector("[data-column-count]");
             if (countElement) {
-                countElement.textContent = active
+                const countText = active
                     ? `${columnVisible} из ${column.tasks.length}`
                     : String(column.tasks.length);
+                if (countElement.textContent !== countText) {
+                    countElement.textContent = countText;
+                }
             }
             const emptyElement = columnEl.querySelector("[data-column-empty]");
             if (emptyElement) {
                 const emptyText = emptyElement.querySelector("[data-column-empty-text]");
                 const emptyAdd = emptyElement.querySelector(".empty-add-task");
+                let emptyMessage = null;
+                let emptyHidden = true;
+                let emptyAddHidden = false;
                 if (column.tasks.length === 0) {
-                    if (emptyText) {
-                        emptyText.textContent = "Задач нет";
-                    }
-                    if (emptyAdd) {
-                        emptyAdd.hidden = !canCreateTask();
-                    }
-                    emptyElement.hidden = false;
+                    emptyMessage = "Задач нет";
+                    emptyHidden = false;
+                    emptyAddHidden = !canCreateTask();
                 } else if (active && columnVisible === 0) {
-                    if (emptyText) {
-                        emptyText.textContent = "Нет задач по фильтрам";
+                    emptyMessage = "Нет задач по фильтрам";
+                    emptyHidden = false;
+                    emptyAddHidden = true;
+                }
+                if (emptyMessage !== null) {
+                    if (emptyText && emptyText.textContent !== emptyMessage) {
+                        emptyText.textContent = emptyMessage;
                     }
-                    if (emptyAdd) {
-                        emptyAdd.hidden = true;
+                    if (emptyAdd && emptyAdd.hidden !== emptyAddHidden) {
+                        emptyAdd.hidden = emptyAddHidden;
                     }
-                    emptyElement.hidden = false;
-                } else {
-                    emptyElement.hidden = true;
+                }
+                if (emptyElement.hidden !== emptyHidden) {
+                    emptyElement.hidden = emptyHidden;
                 }
             }
             const addButton = columnEl.querySelector(".column-add-task");
-            if (addButton) {
+            if (addButton && addButton.hidden !== (column.tasks.length === 0)) {
                 addButton.hidden = column.tasks.length === 0;
             }
         }
         if (filters.statusElement) {
+            let statusHidden = true;
+            let statusText = "";
             if (active) {
-                filters.statusElement.hidden = false;
-                filters.statusElement.textContent =
+                statusHidden = false;
+                statusText =
                     `Показано ${visibleCount} из ${totalCount} задач. ` +
                     "Фильтры активны — перетаскивание задач отключено, сбросьте фильтры, чтобы перемещать карточки.";
-            } else {
-                filters.statusElement.hidden = true;
-                filters.statusElement.textContent = "";
+            }
+            if (filters.statusElement.textContent !== statusText) {
+                filters.statusElement.textContent = statusText;
+            }
+            if (filters.statusElement.hidden !== statusHidden) {
+                filters.statusElement.hidden = statusHidden;
             }
         }
-        if (filters.resetButton) {
+        if (filters.resetButton && filters.resetButton.hidden !== !active) {
             filters.resetButton.hidden = !active;
         }
     };
@@ -1055,6 +1116,7 @@ export function initProjectBoard() {
     let boardSyncController = null;
     let boardSyncInFlight = null;
     let boardSyncTimer = null;
+    let boardSyncPendingSince = null;
     let syncRetryTimer = null;
     let syncRetryDelay = 1000;
     let pendingLatestBoardVersion = null;
@@ -1128,6 +1190,7 @@ export function initProjectBoard() {
             window.clearTimeout(boardSyncTimer);
             boardSyncTimer = null;
         }
+        boardSyncPendingSince = null;
         if (syncRetryTimer) {
             window.clearTimeout(syncRetryTimer);
             syncRetryTimer = null;
@@ -1325,16 +1388,29 @@ export function initProjectBoard() {
     };
 
     const scheduleBoardSync = () => {
-        if (stoppedForAccess || boardSyncInFlight || boardSyncTimer) {
+        if (stoppedForAccess || boardSyncInFlight) {
             return;
         }
         if (isBoardBusy() || !needsBoardSync()) {
             return;
         }
+        const now = performance.now();
+        if (boardSyncPendingSince === null) {
+            boardSyncPendingSince = now;
+        }
+        const elapsed = now - boardSyncPendingSince;
+        const delay = Math.max(
+            0,
+            Math.min(BOARD_SYNC_COALESCE_MS, BOARD_SYNC_MAX_WAIT_MS - elapsed),
+        );
+        if (boardSyncTimer) {
+            window.clearTimeout(boardSyncTimer);
+        }
         boardSyncTimer = window.setTimeout(() => {
             boardSyncTimer = null;
+            boardSyncPendingSince = null;
             void runBackgroundSync();
-        }, 0);
+        }, delay);
     };
 
     const requestBoardSync = ({ version = null, reason = null } = {}) => {
@@ -1421,6 +1497,7 @@ export function initProjectBoard() {
                 window.clearTimeout(boardSyncTimer);
                 boardSyncTimer = null;
             }
+            boardSyncPendingSince = null;
             if (syncRetryTimer) {
                 window.clearTimeout(syncRetryTimer);
                 syncRetryTimer = null;
@@ -2749,6 +2826,7 @@ export function initProjectBoard() {
             window.clearTimeout(boardSyncTimer);
             boardSyncTimer = null;
         }
+        boardSyncPendingSince = null;
         if (syncRetryTimer) {
             window.clearTimeout(syncRetryTimer);
             syncRetryTimer = null;
