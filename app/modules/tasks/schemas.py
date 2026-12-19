@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 MAX_TASK_TITLE_LENGTH = 150
 MAX_TASK_DESCRIPTION_LENGTH = 10000
@@ -87,6 +87,21 @@ class TaskMoveRequest(BaseModel):
     target_position: int = Field(ge=0)
     expected_task_version: int = Field(ge=1)
     expected_board_version: int = Field(ge=1)
+    target_prev_task_id: uuid.UUID | None = None
+    target_next_task_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def validate_target_anchors(self) -> "TaskMoveRequest":
+        has_prev = "target_prev_task_id" in self.model_fields_set
+        has_next = "target_next_task_id" in self.model_fields_set
+        if has_prev != has_next:
+            raise ValueError("Укажите оба соседних идентификатора или ни одного")
+        if (
+            self.target_prev_task_id is not None
+            and self.target_prev_task_id == self.target_next_task_id
+        ):
+            raise ValueError("Соседние идентификаторы должны различаться")
+        return self
 
 
 class TaskDeleteRequest(BaseModel):

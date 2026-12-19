@@ -1054,6 +1054,120 @@ async def _move_between_columns(
     )
 
 
+def _move_order_conflict(board: Board, task: Task) -> CompanyError:
+    return CompanyError(
+        "Порядок карточек изменился. Обновите доску и повторите перемещение",
+        status_code=409,
+        details={
+            "task_id": str(task.id),
+            "task_version": task.version,
+            "board_version": board.version,
+            "column_id": str(task.column_id),
+            "position": task.position,
+        },
+    )
+
+
+async def _active_column_task_ids(
+    db: AsyncSession,
+    board_id: uuid.UUID,
+    column_id: uuid.UUID,
+    *,
+    require_column: bool,
+) -> list[uuid.UUID]:
+    if require_column:
+        rows = (
+            await db.execute(
+                select(BoardColumn.id, Task.id)
+                .outerjoin(
+                    Task,
+                    and_(
+                        Task.column_id == BoardColumn.id,
+                        Task.board_id == board_id,
+                        Task.archived_at.is_(None),
+                    ),
+                )
+                .where(
+                    BoardColumn.id == column_id,
+                    BoardColumn.board_id == board_id,
+                )
+                .order_by(Task.position, Task.id)
+            )
+        ).all()
+        if not rows:
+            raise CompanyNotFoundError("Колонка не найдена")
+        return [task_id for _column_id, task_id in rows if task_id is not None]
+    return list(
+        (
+            await db.execute(
+                select(Task.id)
+                .where(
+                    Task.column_id == column_id,
+                    Task.board_id == board_id,
+                    Task.archived_at.is_(None),
+                )
+                .order_by(Task.position, Task.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+def _anchor_target_position(
+    ordered_task_ids: list[uuid.UUID],
+    prev_task_id: uuid.UUID | None,
+    next_task_id: uuid.UUID | None,
+) -> int:
+    if prev_task_id is None and next_task_id is None:
+        if ordered_task_ids:
+            raise ValueError("Колонка больше не пуста")
+        return 0
+    if prev_task_id is None:
+        assert next_task_id is not None
+        next_index = ordered_task_ids.index(next_task_id)
+        if next_index != 0:
+            raise ValueError("Перед соседней карточкой уже есть другие")
+        return 0
+    prev_index = ordered_task_ids.index(prev_task_id)
+    if next_task_id is None:
+        if prev_index != len(ordered_task_ids) - 1:
+            raise ValueError("После соседней карточки уже есть другие")
+        return len(ordered_task_ids)
+    next_index = ordered_task_ids.index(next_task_id)
+    if next_index != prev_index + 1:
+        raise ValueError("Соседние карточки больше не стоят рядом")
+    return next_index
+
+
+async def _resolve_anchor_move_position(
+    db: AsyncSession,
+    board: Board,
+    task: Task,
+    data: TaskMoveRequest,
+) -> int:
+    same_column = data.target_column_id == task.column_id
+    ordered_ids = await _active_column_task_ids(
+        db,
+        board.id,
+        data.target_column_id,
+        require_column=not same_column,
+    )
+    if same_column:
+        try:
+            ordered_ids.remove(task.id)
+        except ValueError as exc:
+            raise _move_order_conflict(board, task) from exc
+    try:
+        return _anchor_target_position(
+            ordered_ids,
+            data.target_prev_task_id,
+            data.target_next_task_id,
+        )
+    except ValueError as exc:
+        raise _move_order_conflict(board, task) from exc
+
+
 async def move_task(
     db: AsyncSession,
     task_access: TaskAccess,
@@ -1075,14 +1189,20 @@ async def move_task(
     _ensure_project_writable(project)
     if task.archived_at is not None:
         raise CompanyError("Нельзя перемещать архивную задачу", status_code=409)
-    _check_board_version(board, task, data.expected_board_version)
+    anchor_mode = "target_prev_task_id" in data.model_fields_set
+    if not anchor_mode or data.expected_board_version > board.version:
+        _check_board_version(board, task, data.expected_board_version)
     _check_task_version(task, board, data.expected_task_version)
-    if data.target_column_id == task.column_id:
+    effective_data = data
+    if anchor_mode:
+        target_position = await _resolve_anchor_move_position(db, board, task, data)
+        effective_data = data.model_copy(update={"target_position": target_position})
+    if effective_data.target_column_id == task.column_id:
         return await _move_within_column(
             db,
             board,
             task,
-            data,
+            effective_data,
             project_id=fresh_access.project.id,
             access=fresh_access,
         )
@@ -1090,7 +1210,7 @@ async def move_task(
         db,
         board,
         task,
-        data,
+        effective_data,
         project_id=fresh_access.project.id,
         access=fresh_access,
     )

@@ -167,7 +167,9 @@ def test_drag_blocked_by_filters_and_409_does_not_retry(
         page.wait_for_timeout(700)
     finally:
         page.unroute(move_url_pattern, conflict_route)
-    support.wait_toast(page, "Доска изменена другим пользователем")
+    support.wait_toast(
+        page, "Задачу уже изменил другой участник. Доска обновлена. Попробуйте ещё раз."
+    )
     assert len(move_hits) == 1, move_hits
     assert len(_move_requests(requests)) == 1, requests
     assert any(method == "GET" and url.endswith("/board") for method, url in requests), (

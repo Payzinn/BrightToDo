@@ -165,6 +165,24 @@ export function initProjectBoard() {
     const findColumn = (columnId) => state.columns.find((column) => column.id === columnId) || null;
     const findColumnIndex = (columnId) => state.columns.findIndex((column) => column.id === columnId);
 
+    const resolveMoveAnchors = (taskId, targetColumnId, targetPosition) => {
+        const targetColumn = findColumn(targetColumnId);
+        if (!targetColumn) {
+            return {};
+        }
+        const remaining = targetColumn.tasks
+            .filter((task) => task.id !== taskId)
+            .sort(compareByPosition);
+        const requested = Number(targetPosition);
+        const index = Number.isFinite(requested)
+            ? Math.max(0, Math.min(requested, remaining.length))
+            : remaining.length;
+        return {
+            target_prev_task_id: index > 0 ? remaining[index - 1].id : null,
+            target_next_task_id: index < remaining.length ? remaining[index].id : null,
+        };
+    };
+
     const memberLabel = (memberId) => {
         if (!memberId) {
             return null;
@@ -1682,6 +1700,7 @@ export function initProjectBoard() {
         const snapshot = snapshotColumns();
         const expectedTaskVersion = task.version;
         const expectedBoardVersion = state.boardVersion;
+        const anchors = resolveMoveAnchors(taskId, targetColumnId, targetIndex);
         state.busy = true;
         state.pendingTaskIds.add(taskId);
         sourceColumn.tasks.splice(sourceIndex, 1);
@@ -1704,6 +1723,7 @@ export function initProjectBoard() {
                         target_position: targetIndex,
                         expected_task_version: expectedTaskVersion,
                         expected_board_version: expectedBoardVersion,
+                        ...anchors,
                     },
                 },
             );
@@ -1725,7 +1745,7 @@ export function initProjectBoard() {
             }
             if (error instanceof ApiError && error.status === 409) {
                 showToast(
-                    "Доска изменена другим пользователем. Загружены актуальные данные — проверьте расположение задач.",
+                    "Задачу уже изменил другой участник. Доска обновлена. Попробуйте ещё раз.",
                     { type: "error", duration: 7000 },
                 );
                 await reloadBoardSafe();
@@ -1777,6 +1797,7 @@ export function initProjectBoard() {
         }
         const expectedTaskVersion = currentTask.version;
         const expectedBoardVersion = state.boardVersion;
+        const anchors = resolveMoveAnchors(currentTask.id, targetColumnId, targetPosition);
         state.busy = true;
         state.pendingTaskIds.add(currentTask.id);
         renderBoard();
@@ -1791,6 +1812,7 @@ export function initProjectBoard() {
                         target_position: targetPosition,
                         expected_task_version: expectedTaskVersion,
                         expected_board_version: expectedBoardVersion,
+                        ...anchors,
                     },
                 },
             );
