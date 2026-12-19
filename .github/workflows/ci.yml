@@ -568,16 +568,16 @@ jobs:
           redirect_code="$(curl -sS -o /dev/null -w '%{http_code}' http://localhost/health)"
           test "$redirect_code" = "308"
           headers="$(curl -fsS --cacert "$SMOKE_CA_FILE" -D - -o /dev/null https://localhost/health)"
-          echo "$headers" | grep -qi '^strict-transport-security:'
-          echo "$headers" | grep -qi '^x-content-type-options: nosniff'
-          echo "$headers" | grep -qi '^referrer-policy: no-referrer'
-          echo "$headers" | grep -qi '^x-frame-options: DENY'
-          if echo "$headers" | grep -qi '^server:'; then
+          grep -qi '^strict-transport-security:' <<<"$headers"
+          grep -qi '^x-content-type-options: nosniff' <<<"$headers"
+          grep -qi '^referrer-policy: no-referrer' <<<"$headers"
+          grep -qi '^x-frame-options: DENY' <<<"$headers"
+          if grep -qi '^server:' <<<"$headers"; then
             echo "Server header must not be exposed." >&2
             exit 1
           fi
           static_headers="$(curl -fsS --cacert "$SMOKE_CA_FILE" -H 'Accept-Encoding: gzip' -D - -o /dev/null https://localhost/static/css/style.css)"
-          echo "$static_headers" | grep -qi '^content-encoding: gzip'
+          grep -qi '^content-encoding: gzip' <<<"$static_headers"
           compose exec -T app python -c "import os; assert os.environ['APP_ENV']=='production'; assert os.environ['APP_DEBUG']=='false'; assert os.environ['SESSION_COOKIE_SECURE']=='true'; print('APP_ENV_OK')"
 
           postgres_cid="$(compose ps -q postgres)"
@@ -659,8 +659,12 @@ jobs:
           test -s "$backup_file"
           test "$(stat -c '%a' "$backup_file")" = "600"
           echo "BACKUP_FILE=$(basename "$backup_file")"
-          docker run --rm --entrypoint pg_restore -v "$BACKUP_HOST_DIR:/backups:ro" postgres:17.12-alpine \
-            --list "/backups/$(basename "$backup_file")" | grep -q 'TABLE public users'
+          restore_toc="$(docker run --rm --entrypoint pg_restore -v "$BACKUP_HOST_DIR:/backups:ro" postgres:17.12-alpine \
+            --list "/backups/$(basename "$backup_file")")"
+          if [[ "$restore_toc" != *"TABLE public users"* ]]; then
+            echo "Backup archive TOC does not contain users table." >&2
+            exit 1
+          fi
 
           timestamp="$(basename "$backup_file" | sed -E 's/^brighttodo_backup_([0-9TZ]+)\.dump$/\1/')"
           mkdir -p "$PROD_WORK_DIR/fakebin"
