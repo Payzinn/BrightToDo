@@ -138,7 +138,7 @@ jobs:
           compose cp app:/tmp/perf_state.json "$PERF_STATE_FILE"
           chmod 600 "$PERF_STATE_FILE"
           test -s "$PERF_STATE_FILE"
-          compose exec -T app rm -f /tmp/seed.py /tmp/perf_state.json
+          compose exec -T --user root app rm -f /tmp/seed.py /tmp/perf_state.json
 
       - name: Run production Compose performance benchmark
         shell: bash
