@@ -1,3 +1,5 @@
+import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -5,11 +7,12 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
-from app.core.config import APP_DEBUG, APP_NAME
+from app.core.config import APP_DEBUG, APP_NAME, validate_runtime_config
 from app.core.logging import install_invitation_token_logging_filter
 from app.core.templating import templates
-from app.db.session import dispose_engine
+from app.db.session import dispose_engine, get_session_factory
 from app.modules.auth.dependencies import OptionalCurrentUser
 from app.modules.auth.router import router as auth_router
 from app.modules.boards.router import router as boards_router
@@ -22,11 +25,14 @@ from app.modules.tasks.router import router as tasks_router
 
 BASE_DIR = Path(__file__).resolve().parent
 
+logger = logging.getLogger(__name__)
+
 install_invitation_token_logging_filter()
 
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    validate_runtime_config()
     runtime = RealtimeRuntime()
     application.state.realtime_manager = runtime.manager
     await runtime.start()
@@ -94,6 +100,17 @@ async def http_exception_handler(
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/ready")
+async def ready() -> JSONResponse:
+    try:
+        async with get_session_factory()() as db:
+            await asyncio.wait_for(db.execute(text("SELECT 1")), timeout=2.0)
+    except Exception:
+        logger.warning("Readiness check failed")
+        return JSONResponse(status_code=503, content={"status": "unavailable"})
+    return JSONResponse(content={"status": "ready"})
 
 
 @app.get("/", response_class=HTMLResponse)

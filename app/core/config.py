@@ -115,4 +115,13 @@ def get_allowed_origins() -> tuple[str, ...]:
                 "Каждый Origin в ALLOWED_ORIGINS должен иметь вид http(s)://host[:port]"
             )
         origins.append(f"{parsed.scheme}://{parsed.netloc}".lower())
+    if not origins and get_app_env() == "production":
+        raise RuntimeError("В production необходимо явно задать ALLOWED_ORIGINS")
     return tuple(dict.fromkeys(origins))
+
+
+def validate_runtime_config() -> None:
+    get_database_url()
+    if get_app_env() == "production":
+        get_csrf_secret()
+        get_allowed_origins()
