@@ -68,7 +68,7 @@ async def delete_board_column(
     column_access: ColumnAccessDep,
     _csrf: ApiCsrf,
     db: Annotated[AsyncSession, Depends(get_session)],
-    expected_board_version: Annotated[int | None, Query(ge=1)] = None,
+    expected_board_version: Annotated[int, Query(ge=1)],
 ) -> Response:
     await delete_column(
         db,

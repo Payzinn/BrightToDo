@@ -58,7 +58,7 @@ class TaskUpdate(BaseModel):
     description: str | None = None
     priority: Priority | None = None
     due_date: date | None = None
-    expected_task_version: int | None = Field(default=None, ge=1)
+    expected_task_version: int = Field(ge=1)
 
     @field_validator("title", mode="before")
     @classmethod
@@ -77,7 +77,7 @@ class TaskAssignRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     assignee_member_id: uuid.UUID | None = None
-    expected_task_version: int | None = Field(default=None, ge=1)
+    expected_task_version: int = Field(ge=1)
 
 
 class TaskMoveRequest(BaseModel):
@@ -94,13 +94,13 @@ class TaskDeleteRequest(BaseModel):
 
     confirm: bool = False
     confirm_title: str | None = None
-    expected_task_version: int | None = Field(default=None, ge=1)
+    expected_task_version: int = Field(ge=1)
 
 
 class TaskArchiveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    expected_task_version: int | None = Field(default=None, ge=1)
+    expected_task_version: int = Field(ge=1)
 
 
 class TaskResponse(BaseModel):

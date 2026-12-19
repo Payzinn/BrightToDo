@@ -49,7 +49,13 @@ class Board(Base):
 class BoardColumn(Base):
     __tablename__ = "board_columns"
     __table_args__ = (
-        UniqueConstraint("board_id", "position", name="uq_board_columns_board_position"),
+        UniqueConstraint(
+            "board_id",
+            "position",
+            name="uq_board_columns_board_position",
+            deferrable=True,
+            initially="DEFERRED",
+        ),
         UniqueConstraint("id", "board_id", name="uq_board_columns_id_board"),
         CheckConstraint("position >= 0", name="ck_board_columns_position_non_negative"),
         CheckConstraint("btrim(name) <> ''", name="ck_board_columns_name_not_blank"),

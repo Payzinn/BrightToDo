@@ -21,7 +21,7 @@ class ColumnCreate(BaseModel):
 
     name: str
     is_completed: bool = False
-    expected_board_version: int | None = Field(default=None, ge=1)
+    expected_board_version: int = Field(ge=1)
 
     @field_validator("name", mode="before")
     @classmethod
@@ -34,7 +34,7 @@ class ColumnUpdate(BaseModel):
 
     name: str | None = None
     is_completed: bool | None = None
-    expected_board_version: int | None = Field(default=None, ge=1)
+    expected_board_version: int = Field(ge=1)
 
     @field_validator("name", mode="before")
     @classmethod
@@ -48,7 +48,7 @@ class ColumnMove(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     position: int = Field(ge=0)
-    expected_board_version: int | None = Field(default=None, ge=1)
+    expected_board_version: int = Field(ge=1)
 
 
 class ColumnResponse(BaseModel):

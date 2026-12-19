@@ -3,6 +3,7 @@ from datetime import UTC, date, datetime
 
 from sqlalchemy import (
     CheckConstraint,
+    Computed,
     Date,
     DateTime,
     ForeignKey,
@@ -11,7 +12,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
-    text,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -39,12 +40,12 @@ class Task(Base):
         CheckConstraint("position >= 0", name="ck_tasks_position_non_negative"),
         CheckConstraint("version > 0", name="ck_tasks_version_positive"),
         CheckConstraint("btrim(title) <> ''", name="ck_tasks_title_not_blank"),
-        Index(
-            "uq_tasks_column_position_active",
+        UniqueConstraint(
             "column_id",
-            "position",
-            unique=True,
-            postgresql_where=text("archived_at IS NULL"),
+            "active_position",
+            name="uq_tasks_column_position_active",
+            deferrable=True,
+            initially="DEFERRED",
         ),
         Index("ix_tasks_board_id", "board_id"),
         Index("ix_tasks_assignee_member_id", "assignee_member_id"),
@@ -85,6 +86,14 @@ class Task(Base):
     )
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    active_position: Mapped[int | None] = mapped_column(
+        Integer,
+        Computed(
+            "CASE WHEN archived_at IS NULL THEN position ELSE NULL END",
+            persisted=True,
+        ),
+        nullable=True,
+    )
 
 
 class TaskEvent(Base):

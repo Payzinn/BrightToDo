@@ -14,8 +14,8 @@ from app.modules.companies.exceptions import (
 from app.modules.companies.invitations import mask_email
 from app.modules.companies.models import Company, CompanyMember, CompanyRole
 from app.modules.companies.permissions import Permission
-from app.modules.companies.service import CompanyAccess
-from app.modules.projects.dependencies import ProjectAccess
+from app.modules.companies.service import CompanyAccess, get_company_access
+from app.modules.projects.dependencies import ProjectAccess, build_project_access
 from app.modules.projects.models import Project, ProjectMember
 from app.modules.projects.schemas import (
     ProjectCreate,
@@ -75,20 +75,17 @@ async def create_project(
     now = utc_now()
     try:
         await _lock_company_exclusive(db, access.company.id)
-        member_exists = await db.scalar(
-            select(CompanyMember.id).where(
-                CompanyMember.id == access.member.id,
-                CompanyMember.company_id == access.company.id,
-            )
-        )
-        if member_exists is None:
+        fresh_access = await get_company_access(db, access.company.id, access.member.user_id)
+        if fresh_access is None:
             raise CompanyNotFoundError()
+        if not fresh_access.can(Permission.PROJECT_CREATE.value):
+            raise PermissionDeniedError()
         project = Project(
-            company_id=access.company.id,
+            company_id=fresh_access.company.id,
             name=data.name,
             description=data.description,
             visibility=data.visibility,
-            created_by=access.member.user_id,
+            created_by=fresh_access.member.user_id,
             created_at=now,
             updated_at=now,
         )
@@ -119,8 +116,8 @@ async def create_project(
             db.add(
                 ProjectMember(
                     project_id=project.id,
-                    company_member_id=access.member.id,
-                    company_id=access.company.id,
+                    company_member_id=fresh_access.member.id,
+                    company_id=fresh_access.company.id,
                     joined_at=now,
                 )
             )
@@ -174,6 +171,9 @@ async def update_project(
         raise PermissionDeniedError()
     await _lock_company_exclusive(db, access.project.company_id)
     project, _board = await _lock_project(db, access.project.id)
+    fresh_access = await build_project_access(db, project, access.user_id)
+    if not fresh_access.can(Permission.PROJECT_EDIT.value):
+        raise PermissionDeniedError()
     if project.archived_at is not None:
         raise CompanyError(
             "Проект находится в архиве и доступен только для чтения",
@@ -181,6 +181,7 @@ async def update_project(
         )
     fields = data.model_fields_set
     changes = False
+    restrict_access = False
     if "name" in fields and data.name is not None and data.name != project.name:
         project.name = data.name
         changes = True
@@ -196,6 +197,7 @@ async def update_project(
         project.visibility = data.visibility
         changes = True
         if old_visibility == "open" and data.visibility == "private":
+            restrict_access = True
             creator_membership = (
                 await db.execute(
                     select(CompanyMember).where(
@@ -225,6 +227,16 @@ async def update_project(
     if changes:
         project.updated_at = utc_now()
         try:
+            if restrict_access:
+                await db.flush()
+                from app.modules.tasks.service import reconcile_assignments_for_members
+
+                await reconcile_assignments_for_members(
+                    db,
+                    company_id=project.company_id,
+                    actor_id=fresh_access.user_id,
+                    project_id=project.id,
+                )
             await db.commit()
         except Exception:
             await db.rollback()
@@ -236,6 +248,9 @@ async def archive_project(db: AsyncSession, access: ProjectAccess) -> Project:
     if not access.can(Permission.PROJECT_EDIT.value):
         raise PermissionDeniedError()
     project, _board = await _lock_project(db, access.project.id)
+    fresh_access = await build_project_access(db, project, access.user_id)
+    if not fresh_access.can(Permission.PROJECT_EDIT.value):
+        raise PermissionDeniedError()
     if project.archived_at is not None:
         raise CompanyError("Проект уже находится в архиве", status_code=409)
     now = utc_now()
@@ -253,6 +268,9 @@ async def restore_project(db: AsyncSession, access: ProjectAccess) -> Project:
     if not access.can(Permission.PROJECT_EDIT.value):
         raise PermissionDeniedError()
     project, _board = await _lock_project(db, access.project.id)
+    fresh_access = await build_project_access(db, project, access.user_id)
+    if not fresh_access.can(Permission.PROJECT_EDIT.value):
+        raise PermissionDeniedError()
     if project.archived_at is None:
         raise CompanyError("Проект не находится в архиве", status_code=409)
     project.archived_at = None
@@ -273,6 +291,9 @@ async def delete_project(
     if not access.can(Permission.PROJECT_DELETE.value):
         raise PermissionDeniedError()
     project, _board = await _lock_project(db, access.project.id)
+    fresh_access = await build_project_access(db, project, access.user_id)
+    if not fresh_access.can(Permission.PROJECT_DELETE.value):
+        raise PermissionDeniedError()
     if confirm_name.strip() != project.name:
         raise CompanyError("Название проекта введено неверно", status_code=400)
     try:
@@ -333,6 +354,9 @@ async def add_project_member(
         raise PermissionDeniedError()
     await _lock_company_exclusive(db, access.project.company_id)
     project, _board = await _lock_project(db, access.project.id)
+    fresh_access = await build_project_access(db, project, access.user_id)
+    if not fresh_access.can(Permission.PROJECT_EDIT.value):
+        raise PermissionDeniedError()
     if project.archived_at is not None:
         raise CompanyError(
             "Проект находится в архиве и доступен только для чтения",
@@ -385,6 +409,9 @@ async def remove_project_member(
         raise PermissionDeniedError()
     await _lock_company_exclusive(db, access.project.company_id)
     project, _board = await _lock_project(db, access.project.id)
+    fresh_access = await build_project_access(db, project, access.user_id)
+    if not fresh_access.can(Permission.PROJECT_EDIT.value):
+        raise PermissionDeniedError()
     if project.archived_at is not None:
         raise CompanyError(
             "Проект находится в архиве и доступен только для чтения",
@@ -400,16 +427,9 @@ async def remove_project_member(
     ).scalar_one_or_none()
     if project_member is None:
         raise CompanyError("Участник не найден в проекте", status_code=404)
-    from app.modules.tasks.service import clear_assignments_for_member
+    from app.modules.tasks.service import reconcile_assignments_for_members
 
     try:
-        await clear_assignments_for_member(
-            db,
-            company_id=project.company_id,
-            company_member_id=company_member_id,
-            actor_id=access.user_id,
-            project_id=project.id,
-        )
         await db.execute(
             delete(ProjectMember)
             .where(
@@ -417,6 +437,12 @@ async def remove_project_member(
                 ProjectMember.company_member_id == company_member_id,
             )
             .execution_options(synchronize_session=False)
+        )
+        await reconcile_assignments_for_members(
+            db,
+            company_id=project.company_id,
+            actor_id=fresh_access.user_id,
+            project_id=project.id,
         )
         await db.commit()
     except Exception:

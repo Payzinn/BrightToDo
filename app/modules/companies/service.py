@@ -262,6 +262,19 @@ async def get_company_access(
     )
 
 
+async def _reload_company_access(
+    db: AsyncSession,
+    access: CompanyAccess,
+    permission: str | None = None,
+) -> CompanyAccess:
+    fresh_access = await get_company_access(db, access.company.id, access.member.user_id)
+    if fresh_access is None:
+        raise CompanyNotFoundError()
+    if permission is not None and not fresh_access.can(permission):
+        raise PermissionDeniedError()
+    return fresh_access
+
+
 async def is_company_member(
     db: AsyncSession,
     company_id: uuid.UUID,
@@ -572,6 +585,7 @@ async def update_role(
     if not access.can(Permission.ROLE_EDIT.value):
         raise PermissionDeniedError()
     await _lock_company_for_update(db, access.company.id)
+    access = await _reload_company_access(db, access, Permission.ROLE_EDIT.value)
     role, current_permissions = await get_company_role(db, access.company.id, role_id)
     if role.system_key == "owner":
         raise CompanyError("Роль владельца нельзя изменять", status_code=400)
@@ -599,12 +613,40 @@ async def update_role(
         new_name = data.name
 
     role.name = new_name
+    permissions_changed = new_permissions != current_permissions
+    affected_member_ids: list[uuid.UUID] = []
+    if permissions_changed:
+        from app.modules.tasks.service import lock_company_boards_for_update
+
+        affected_member_ids = list(
+            (
+                await db.execute(
+                    select(CompanyMember.id).where(
+                        CompanyMember.company_id == access.company.id,
+                        CompanyMember.role_id == role.id,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        await lock_company_boards_for_update(db, access.company.id)
     try:
         await db.execute(
             delete(CompanyRolePermission).where(CompanyRolePermission.role_id == role.id)
         )
         for permission in sorted(new_permissions):
             db.add(CompanyRolePermission(role_id=role.id, permission=permission))
+        await db.flush()
+        if permissions_changed and affected_member_ids:
+            from app.modules.tasks.service import reconcile_assignments_for_members
+
+            await reconcile_assignments_for_members(
+                db,
+                company_id=access.company.id,
+                actor_id=access.member.user_id,
+                member_ids=affected_member_ids,
+            )
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -681,6 +723,7 @@ async def assign_member_role(
     if not access.can(Permission.MEMBER_ASSIGN_ROLE.value):
         raise PermissionDeniedError()
     await _lock_company_for_update(db, access.company.id)
+    access = await _reload_company_access(db, access, Permission.MEMBER_ASSIGN_ROLE.value)
     result = await db.execute(
         select(CompanyMember)
         .where(
@@ -716,8 +759,21 @@ async def assign_member_role(
     new_permissions = permissions_map.get(target_role.id, frozenset())
     _check_target_role_authority(access, current_permissions, action="изменить роль участника")
     _check_role_grant_allowed(access, new_permissions, action="назначить роль")
+    from app.modules.tasks.service import (
+        lock_company_boards_for_update,
+        reconcile_assignments_for_members,
+    )
+
+    await lock_company_boards_for_update(db, access.company.id)
     target_member.role_id = target_role.id
     try:
+        await db.flush()
+        await reconcile_assignments_for_members(
+            db,
+            company_id=access.company.id,
+            actor_id=access.member.user_id,
+            member_ids=[target_member.id],
+        )
         await db.commit()
     except Exception:
         await db.rollback()
@@ -752,6 +808,7 @@ async def remove_member(
     if not access.can(Permission.MEMBER_REMOVE.value):
         raise PermissionDeniedError()
     await _lock_company_for_update(db, access.company.id)
+    access = await _reload_company_access(db, access, Permission.MEMBER_REMOVE.value)
     target_member = (
         await db.execute(
             select(CompanyMember)
@@ -772,8 +829,12 @@ async def remove_member(
     _check_target_role_authority(access, target_permissions, action="исключить участника")
     now = utc_now()
     try:
-        from app.modules.tasks.service import clear_assignments_for_member
+        from app.modules.tasks.service import (
+            clear_assignments_for_member,
+            lock_company_boards_for_update,
+        )
 
+        await lock_company_boards_for_update(db, access.company.id)
         await clear_assignments_for_member(
             db,
             company_id=access.company.id,
@@ -805,6 +866,7 @@ async def leave_company(db: AsyncSession, access: CompanyAccess) -> None:
     ).scalar_one_or_none()
     if company is None:
         raise CompanyNotFoundError()
+    access = await _reload_company_access(db, access)
     if company.owner_id == access.member.user_id:
         raise CompanyError(
             "Владелец не может покинуть компанию, пока не передаст владение или не удалит её",
@@ -812,8 +874,12 @@ async def leave_company(db: AsyncSession, access: CompanyAccess) -> None:
         )
     now = utc_now()
     try:
-        from app.modules.tasks.service import clear_assignments_for_member
+        from app.modules.tasks.service import (
+            clear_assignments_for_member,
+            lock_company_boards_for_update,
+        )
 
+        await lock_company_boards_for_update(db, access.company.id)
         await clear_assignments_for_member(
             db,
             company_id=access.company.id,
@@ -854,7 +920,8 @@ async def transfer_ownership(
     ).scalar_one_or_none()
     if company is None:
         raise CompanyNotFoundError()
-    if company.owner_id != actor.id:
+    access = await _reload_company_access(db, access)
+    if not access.is_owner or company.owner_id != actor.id:
         raise PermissionDeniedError("Владение компанией уже изменилось")
     target_member = (
         await db.execute(
@@ -896,7 +963,20 @@ async def transfer_ownership(
     company.updated_at = now
     target_member.role_id = roles["owner"].id
     actor_member.role_id = roles["admin"].id
+    from app.modules.tasks.service import (
+        lock_company_boards_for_update,
+        reconcile_assignments_for_members,
+    )
+
+    await lock_company_boards_for_update(db, company.id)
     try:
+        await db.flush()
+        await reconcile_assignments_for_members(
+            db,
+            company_id=company.id,
+            actor_id=actor.id,
+            member_ids=[actor_member.id],
+        )
         await db.commit()
     except Exception:
         await db.rollback()
@@ -925,7 +1005,8 @@ async def delete_company(
     ).scalar_one_or_none()
     if company is None:
         raise CompanyNotFoundError()
-    if company.owner_id != actor.id:
+    access = await _reload_company_access(db, access)
+    if not access.is_owner or company.owner_id != actor.id:
         raise PermissionDeniedError("Владение компанией уже изменилось")
     role_ids = select(CompanyRole.id).where(CompanyRole.company_id == company.id)
     try:

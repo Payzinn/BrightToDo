@@ -134,10 +134,11 @@ async def archive_task_api(
     payload: Annotated[TaskArchiveRequest | None, Body()] = None,
     expected_task_version: Annotated[int | None, Query(ge=1)] = None,
 ) -> TaskResponse:
-    data = payload or TaskArchiveRequest(expected_task_version=expected_task_version)
-    if data.expected_task_version is None:
-        data = TaskArchiveRequest(expected_task_version=expected_task_version)
-    task, board_version = await archive_task(db, task_access, data)
+    if payload is None:
+        if expected_task_version is None:
+            raise CompanyError("Укажите ожидаемую версию задачи", status_code=422)
+        payload = TaskArchiveRequest(expected_task_version=expected_task_version)
+    task, board_version = await archive_task(db, task_access, payload)
     return _task_response(task, board_version)
 
 
@@ -149,10 +150,11 @@ async def restore_task_api(
     payload: Annotated[TaskArchiveRequest | None, Body()] = None,
     expected_task_version: Annotated[int | None, Query(ge=1)] = None,
 ) -> TaskResponse:
-    data = payload or TaskArchiveRequest(expected_task_version=expected_task_version)
-    if data.expected_task_version is None:
-        data = TaskArchiveRequest(expected_task_version=expected_task_version)
-    task, board_version = await restore_task(db, task_access, data)
+    if payload is None:
+        if expected_task_version is None:
+            raise CompanyError("Укажите ожидаемую версию задачи", status_code=422)
+        payload = TaskArchiveRequest(expected_task_version=expected_task_version)
+    task, board_version = await restore_task(db, task_access, payload)
     return _task_response(task, board_version)
 
 
@@ -176,19 +178,20 @@ async def delete_task_api(
     confirm_title: Annotated[str | None, Query()] = None,
     expected_task_version: Annotated[int | None, Query(ge=1)] = None,
 ) -> Response:
-    confirmed = bool(payload.confirm) if payload is not None else bool(confirm)
-    title = payload.confirm_title if payload is not None else confirm_title
-    version = (
-        payload.expected_task_version
-        if payload is not None and payload.expected_task_version is not None
-        else expected_task_version
-    )
+    if payload is None:
+        if expected_task_version is None:
+            raise CompanyError("Укажите ожидаемую версию задачи", status_code=422)
+        payload = TaskDeleteRequest(
+            confirm=bool(confirm),
+            confirm_title=confirm_title,
+            expected_task_version=expected_task_version,
+        )
     await delete_task(
         db,
         task_access,
-        confirm=confirmed,
-        confirm_title=title,
-        expected_task_version=version,
+        confirm=payload.confirm,
+        confirm_title=payload.confirm_title,
+        expected_task_version=payload.expected_task_version,
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
