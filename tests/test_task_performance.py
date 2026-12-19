@@ -118,9 +118,10 @@ def test_move_and_board_sql_queries_and_affected_rows(
                             board_version=board["version"],
                         )
                     )
-                    assert moved["sql"] == 12
+                    # Transactional pg_notify adds one SQL statement per successful move.
+                    assert moved["sql"] == 13
                     assert moved["dml_rows"] == 4
-                    assert moved["select_rows"] == 10
+                    assert moved["select_rows"] == 11
                     assert moved["response"].json()["position"] == 1
 
                     # 2. Start to end: every active card in the column changes once.
@@ -138,9 +139,9 @@ def test_move_and_board_sql_queries_and_affected_rows(
                             board_version=board["version"],
                         )
                     )
-                    assert moved["sql"] == 12
+                    assert moved["sql"] == 13
                     assert moved["dml_rows"] == n + 2
-                    assert moved["select_rows"] == n + 8
+                    assert moved["select_rows"] == n + 9
                     assert moved["response"].json()["position"] == n - 1
 
                     # 3. Between two non-empty columns: only suffixes change.
@@ -172,9 +173,9 @@ def test_move_and_board_sql_queries_and_affected_rows(
                             board_version=board["version"],
                         )
                     )
-                    assert moved["sql"] == 13
+                    assert moved["sql"] == 14
                     assert moved["dml_rows"] == expected_task_rows + 2
-                    assert moved["select_rows"] == expected_task_rows + 9
+                    assert moved["select_rows"] == expected_task_rows + 10
                     assert moved["response"].json()["position"] == target_position
 
                     # 4. Move to an empty column: only the source suffix changes.
@@ -195,9 +196,9 @@ def test_move_and_board_sql_queries_and_affected_rows(
                             board_version=board["version"],
                         )
                     )
-                    assert moved["sql"] == 13
+                    assert moved["sql"] == 14
                     assert moved["dml_rows"] == expected_task_rows + 2
-                    assert moved["select_rows"] == expected_task_rows + 8
+                    assert moved["select_rows"] == expected_task_rows + 9
                     assert moved["response"].json()["position"] == 0
 
                     # 5. No-op move: no updates, events, or version changes.

@@ -11,6 +11,12 @@ from tests.db_guard import load_test_database_url
 T = TypeVar("T")
 
 
+def pytest_ignore_collect(collection_path, config) -> bool:
+    if collection_path.name != "browser" or collection_path.parent.name != "tests":
+        return False
+    return "browser" not in (config.getoption("markexpr") or "")
+
+
 @pytest.fixture(scope="session")
 def test_database_url() -> str:
     error_message: str | None = None
@@ -80,8 +86,15 @@ def _cleanup_global_state() -> Iterator[None]:
         yield
     finally:
         login_rate_limiter.reset_all()
-        if sys.platform == "win32":
-            with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
-                runner.run(dispose_engine())
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
         else:
-            asyncio.run(dispose_engine())
+            running_loop = True
+        if running_loop is None:
+            if sys.platform == "win32":
+                with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+                    runner.run(dispose_engine())
+            else:
+                asyncio.run(dispose_engine())
