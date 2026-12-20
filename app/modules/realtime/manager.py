@@ -3,11 +3,17 @@ import json
 import logging
 import uuid
 from collections.abc import Iterable
+from threading import Lock
 from typing import Any
 
 from fastapi import WebSocket
 from starlette.websockets import WebSocketState
 
+from app.core.config import (
+    get_ws_max_connections_per_ip,
+    get_ws_max_connections_per_user,
+    get_ws_max_connections_total,
+)
 from app.db.session import get_session_factory
 from app.modules.realtime.access import (
     RealtimeAccessError,
@@ -47,12 +53,14 @@ class ConnectionState:
         user_id: uuid.UUID,
         session_token_hash: str,
         signature: tuple[object, ...],
+        client_ip: str = "unknown",
     ) -> None:
         self.websocket = websocket
         self.board_id = board_id
         self.project_id = project_id
         self.company_id = company_id
         self.user_id = user_id
+        self.client_ip = client_ip
         self.session_token_hash = session_token_hash
         self.signature = signature
         self.pending_board_version: int | None = None
@@ -127,8 +135,11 @@ class ConnectionState:
         except asyncio.CancelledError:
             raise
         except Exception:
-            self.closed = True
             logger.info("WebSocket send failed; connection will be closed")
+            self.closed = True
+            if self.close_code is None:
+                self.close_code = 1011
+            await self._close_websocket()
 
     async def _close_websocket(self) -> None:
         code = self.close_code if self.close_code is not None else 1000
@@ -150,17 +161,17 @@ class RealtimeManager:
         self._by_project: dict[uuid.UUID, set[ConnectionState]] = {}
         self._by_company: dict[uuid.UUID, set[ConnectionState]] = {}
         self._by_user: dict[uuid.UUID, set[ConnectionState]] = {}
+        self._by_ip: dict[str, set[ConnectionState]] = {}
         self._stopping = False
+        self._lock = Lock()
 
     @staticmethod
-    def _add_index(
-        index: dict[uuid.UUID, set[ConnectionState]], key: uuid.UUID, conn: ConnectionState
-    ) -> None:
+    def _add_index(index: dict[Any, set[ConnectionState]], key: Any, conn: ConnectionState) -> None:
         index.setdefault(key, set()).add(conn)
 
     @staticmethod
     def _remove_index(
-        index: dict[uuid.UUID, set[ConnectionState]], key: uuid.UUID, conn: ConnectionState
+        index: dict[Any, set[ConnectionState]], key: Any, conn: ConnectionState
     ) -> None:
         bucket = index.get(key)
         if bucket is None:
@@ -169,58 +180,95 @@ class RealtimeManager:
         if not bucket:
             index.pop(key, None)
 
-    def register(self, conn: ConnectionState) -> None:
-        if self._stopping:
-            conn.request_close(1001, "server_shutdown")
-            return
-        self._connections.add(conn)
-        self._add_index(self._by_board, conn.board_id, conn)
-        self._add_index(self._by_project, conn.project_id, conn)
-        self._add_index(self._by_company, conn.company_id, conn)
-        self._add_index(self._by_user, conn.user_id, conn)
+    def register(self, conn: ConnectionState) -> bool:
+        stopping = False
+        with self._lock:
+            if conn in self._connections:
+                return True
+            if conn.closed:
+                return False
+            if self._stopping:
+                stopping = True
+                allowed = False
+            elif len(self._connections) >= get_ws_max_connections_total():
+                allowed = False
+            elif len(self._by_user.get(conn.user_id, ())) >= get_ws_max_connections_per_user():
+                allowed = False
+            elif len(self._by_ip.get(conn.client_ip, ())) >= get_ws_max_connections_per_ip():
+                allowed = False
+            else:
+                allowed = True
+                self._connections.add(conn)
+                self._add_index(self._by_board, conn.board_id, conn)
+                self._add_index(self._by_project, conn.project_id, conn)
+                self._add_index(self._by_company, conn.company_id, conn)
+                self._add_index(self._by_user, conn.user_id, conn)
+                self._add_index(self._by_ip, conn.client_ip, conn)
+        if not allowed:
+            if stopping:
+                conn.request_close(1001, "server_shutdown")
+            return False
         conn.sender_task = asyncio.create_task(conn.run_sender())
+        return True
 
     def unregister(self, conn: ConnectionState) -> None:
-        self._connections.discard(conn)
-        self._remove_index(self._by_board, conn.board_id, conn)
-        self._remove_index(self._by_project, conn.project_id, conn)
-        self._remove_index(self._by_company, conn.company_id, conn)
-        self._remove_index(self._by_user, conn.user_id, conn)
+        with self._lock:
+            self._connections.discard(conn)
+            self._remove_index(self._by_board, conn.board_id, conn)
+            self._remove_index(self._by_project, conn.project_id, conn)
+            self._remove_index(self._by_company, conn.company_id, conn)
+            self._remove_index(self._by_user, conn.user_id, conn)
+            self._remove_index(self._by_ip, conn.client_ip, conn)
+            task = conn.sender_task
         conn.closed = True
-        task = conn.sender_task
         if task is not None and not task.done():
             task.cancel()
 
     def _snapshot(self, conns: Iterable[ConnectionState]) -> list[ConnectionState]:
-        return [conn for conn in list(conns) if not conn.closed]
+        with self._lock:
+            return [conn for conn in list(conns) if not conn.closed]
 
     def connection_count(self) -> int:
-        return len(self._connections)
+        with self._lock:
+            return len(self._connections)
+
+    def connection_counts(self) -> dict[str, int]:
+        with self._lock:
+            return {
+                "total": len(self._connections),
+                "by_user": sum(len(bucket) for bucket in self._by_user.values()),
+                "by_ip": sum(len(bucket) for bucket in self._by_ip.values()),
+            }
 
     def broadcast_board_changed(self, board_id: uuid.UUID, board_version: int) -> None:
-        for conn in self._snapshot(self._by_board.get(board_id, ())):
+        with self._lock:
+            targets = [conn for conn in self._by_board.get(board_id, ()) if not conn.closed]
+        for conn in targets:
             conn.offer_board_version(board_version)
 
     def broadcast_sync_required(self, reason: str) -> None:
-        for conn in self._snapshot(self._connections):
+        with self._lock:
+            targets = [conn for conn in self._connections if not conn.closed]
+        for conn in targets:
             conn.offer_sync(reason)
 
     def _affected_connections(self, event: dict[str, Any]) -> list[ConnectionState]:
-        targets: set[ConnectionState] = set()
-        for key, index in (
-            ("board_id", self._by_board),
-            ("project_id", self._by_project),
-            ("company_id", self._by_company),
-            ("user_id", self._by_user),
-        ):
-            raw = event.get(key)
-            if not isinstance(raw, str):
-                continue
-            try:
-                parsed = uuid.UUID(raw)
-            except ValueError:
-                continue
-            targets.update(self._snapshot(index.get(parsed, ())))
+        with self._lock:
+            targets: set[ConnectionState] = set()
+            for key, index in (
+                ("board_id", self._by_board),
+                ("project_id", self._by_project),
+                ("company_id", self._by_company),
+                ("user_id", self._by_user),
+            ):
+                raw = event.get(key)
+                if not isinstance(raw, str):
+                    continue
+                try:
+                    parsed = uuid.UUID(raw)
+                except ValueError:
+                    continue
+                targets.update(conn for conn in index.get(parsed, ()) if not conn.closed)
         if not targets and "user_id" in event:
             return []
         return list(targets)
@@ -265,7 +313,9 @@ class RealtimeManager:
         await self.revalidate_connections(self._affected_connections(event))
 
     async def revalidate_all(self) -> None:
-        await self.revalidate_connections(self._connections)
+        with self._lock:
+            connections = list(self._connections)
+        await self.revalidate_connections(connections)
 
     async def handle_board_event(self, payload: dict[str, Any]) -> None:
         board_id_raw = payload.get("board_id")
@@ -281,8 +331,9 @@ class RealtimeManager:
         self.broadcast_board_changed(board_id, version_raw)
 
     async def close_all(self) -> None:
-        self._stopping = True
-        connections = list(self._connections)
+        with self._lock:
+            self._stopping = True
+            connections = list(self._connections)
         for conn in connections:
             conn.closed = True
             if conn.sender_task is not None and not conn.sender_task.done():
@@ -292,7 +343,8 @@ class RealtimeManager:
                 *(
                     conn.websocket.close(code=1001, reason="server_shutdown")
                     for conn in connections
-                    if conn.websocket.application_state != WebSocketState.DISCONNECTED
+                    if getattr(conn.websocket, "application_state", None)
+                    != WebSocketState.DISCONNECTED
                 ),
                 return_exceptions=True,
             )

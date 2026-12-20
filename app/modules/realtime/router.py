@@ -97,10 +97,16 @@ async def board_websocket(websocket: WebSocket, project_id: uuid.UUID) -> None:
         user_id=context.user_id,
         session_token_hash=token_hash,
         signature=context.signature,
+        client_ip=websocket.client.host if websocket.client is not None else "unknown",
     )
-    manager.register(connection)
-    connection.offer_sync("connected")
+    if not manager.register(connection):
+        if connection.close_code is not None:
+            await websocket.close(code=1001, reason="server_shutdown")
+        else:
+            await websocket.close(code=1013, reason="connection_limit")
+        return
     try:
+        connection.offer_sync("connected")
         while True:
             message = await websocket.receive()
             message_type = message.get("type")

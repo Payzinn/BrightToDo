@@ -1,6 +1,8 @@
 const INITIAL_RECONNECT_DELAY = 1000;
 const MAX_RECONNECT_DELAY = 30000;
 const RECONNECT_FACTOR = 1.8;
+const STABLE_CONNECTION_MS = 5000;
+const MAX_RECONNECT_ATTEMPTS_FOR_DELAY = 20;
 const MAX_INCOMING_MESSAGE_LENGTH = 65536;
 const FATAL_CLOSE_CODES = new Set([1008, 4001, 4003, 4004]);
 
@@ -32,6 +34,7 @@ export function initBoardRealtime({
     let everOpened = false;
     let reconnectAttempts = 0;
     let reconnectTimer = null;
+    let stableResetTimer = null;
     let suppressClose = false;
     let pageHiddenForUnload = false;
 
@@ -48,16 +51,25 @@ export function initBoardRealtime({
         }
     };
 
+    const clearStableResetTimer = () => {
+        if (stableResetTimer !== null) {
+            window.clearTimeout(stableResetTimer);
+            stableResetTimer = null;
+        }
+    };
+
     const scheduleReconnect = () => {
         if (stopped || reconnectTimer !== null || pageHiddenForUnload) {
             return;
         }
+        const attempt = Math.min(reconnectAttempts, MAX_RECONNECT_ATTEMPTS_FOR_DELAY);
         const base = Math.min(
-            INITIAL_RECONNECT_DELAY * RECONNECT_FACTOR ** reconnectAttempts,
+            INITIAL_RECONNECT_DELAY * RECONNECT_FACTOR ** attempt,
             MAX_RECONNECT_DELAY,
         );
-        const delay = Math.round(base * (0.8 + Math.random() * 0.4));
-        reconnectAttempts += 1;
+        const jittered = Math.round(base * (0.8 + Math.random() * 0.4));
+        const delay = Math.min(MAX_RECONNECT_DELAY, Math.max(250, jittered));
+        reconnectAttempts = Math.min(reconnectAttempts + 1, 1000);
         reconnectTimer = window.setTimeout(() => {
             reconnectTimer = null;
             connect();
@@ -66,6 +78,7 @@ export function initBoardRealtime({
 
     const handleSocketClose = (event) => {
         socket = null;
+        clearStableResetTimer();
         if (stopped || suppressClose || pageHiddenForUnload) {
             return;
         }
@@ -114,7 +127,13 @@ export function initBoardRealtime({
             if (socket !== ws || stopped) {
                 return;
             }
-            reconnectAttempts = 0;
+            clearStableResetTimer();
+            stableResetTimer = window.setTimeout(() => {
+                stableResetTimer = null;
+                if (socket === ws && !stopped) {
+                    reconnectAttempts = 0;
+                }
+            }, STABLE_CONNECTION_MS);
             setRealtimeState("connected");
             const reconnected = everOpened;
             everOpened = true;
@@ -188,6 +207,7 @@ export function initBoardRealtime({
     const handlePageHide = () => {
         pageHiddenForUnload = true;
         clearReconnectTimer();
+        clearStableResetTimer();
         suppressClose = true;
         if (socket) {
             try {
@@ -241,6 +261,7 @@ export function initBoardRealtime({
             stopped = true;
             setRealtimeState("stopped");
             clearReconnectTimer();
+            clearStableResetTimer();
             suppressClose = true;
             if (typeof document !== "undefined") {
                 document.removeEventListener("visibilitychange", handleVisibilityChange);
