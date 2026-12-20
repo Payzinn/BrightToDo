@@ -9,6 +9,7 @@ master и внешние адреса не используются. Секре�
 
 from __future__ import annotations
 
+import getpass
 import json
 import os
 import secrets
@@ -186,6 +187,14 @@ def compose_base() -> list[str]:
     ]
 
 
+def service_user_name() -> str:
+    try:
+        import pwd
+    except ImportError:
+        return getpass.getuser()
+    return pwd.getpwuid(os.getuid()).pw_name
+
+
 def test_env() -> dict[str, str]:
     return {
         "BRIGHTTODO_APP_DIR": str(APP_DIR),
@@ -195,6 +204,7 @@ def test_env() -> dict[str, str]:
         "BRIGHTTODO_STATE_DIR": str(STATE_DIR),
         "BRIGHTTODO_COMPOSE_PROJECT": PROJECT,
         "BRIGHTTODO_CA_FILE": str(CA_FILE),
+        "BRIGHTTODO_SERVICE_USER": service_user_name(),
         "BRIGHTTODO_READY_TIMEOUT": "40",
         "BRIGHTTODO_WAIT_TIMEOUT": "60",
         "BRIGHTTODO_PREFLIGHT_READY_TIMEOUT": "20",
@@ -520,6 +530,8 @@ def setup_config() -> None:
             "REALTIME_REVALIDATE_SECONDS": "2",
             "LOGIN_RATE_LIMIT_MAX_ATTEMPTS": "100",
             "LOGIN_RATE_LIMIT_WINDOW_SECONDS": "900",
+            "LOGIN_IP_RATE_LIMIT_ATTEMPTS": "1000",
+            "LOGIN_IP_RATE_LIMIT_WINDOW_SECONDS": "900",
             "FORWARDED_ALLOW_IPS": "172.30.0.10",
             "LOG_MAX_SIZE": "10m",
             "LOG_MAX_FILE": "3",
@@ -616,6 +628,33 @@ def run_scenario() -> None:
         contains=("URL-безопасные",),
     )
 
+    # Сценарий 24: запуск обслуживания не от ожидаемого пользователя и проверка
+    # владельца каталога до изменения данных.
+    step("Сценарий 24: проверка пользователя обслуживания и владельца каталогов")
+    secrets_before_owner_checks = sorted(path.name for path in BACKUP_DIR.iterdir())
+    wrong_user = run(
+        [script("deploy.sh")],
+        env={"BRIGHTTODO_SERVICE_USER": "root"},
+        timeout=60,
+    )
+    expect_fail(
+        wrong_user,
+        "deploy.sh не от пользователя обслуживания",
+        contains=("пользователя обслуживания", "sudo -iu root"),
+    )
+    wrong_owner_dir = run(
+        [script("preflight.sh"), "--mode", "initial"],
+        env={"BRIGHTTODO_BACKUP_DIR": "/etc"},
+        timeout=60,
+    )
+    expect_fail(
+        wrong_owner_dir,
+        "preflight при чужом владельце каталога backup",
+        contains=("принадлежит пользователю", "рекурсивный chown"),
+    )
+    if sorted(path.name for path in BACKUP_DIR.iterdir()) != secrets_before_owner_checks:
+        raise AssertionError("проверка владельца каталога изменила содержимое backup")
+
     # Сценарий 5: конфликт порта 80 с посторонним контейнером.
     step("Сценарий 5: конфликт порта 80 с посторонним контейнером")
     FOREIGN_CONTAINER = f"{PROJECT}-foreign"
@@ -700,14 +739,41 @@ def run_scenario() -> None:
         raise AssertionError("данные не сохранились после повторного запуска volumes")
     assert_public_ready()
 
-    # Сценарий 9: ручная резервная копия.
-    step("Сценарий 9: ручная резервная копия")
+    # Сценарий 9: ручная резервная копия и реальный непривилегированный UID/GID
+    # backup-контейнера (файл создан через bind mount от имени процесса контейнера).
+    step("Сценарий 9: ручная резервная копия, непривилегированный UID/GID backup-контейнера")
     expect_ok(run([script("backup.sh")], timeout=180), "backup.sh")
     state = read_state()
     backup_manual = state.get("LAST_BACKUP_FILE", "")
     if not backup_manual or not (BACKUP_DIR / backup_manual).is_file():
         raise AssertionError("backup.sh не записал файл копии в состояние")
-    if stat.S_IMODE((BACKUP_DIR / backup_manual).stat().st_mode) & 0o077:
+    backup_stat = (BACKUP_DIR / backup_manual).stat()
+    if os.getuid() == 0 or os.getgid() == 0:
+        raise AssertionError("deployment-сценарий должен проверять непривилегированный UID/GID")
+    if backup_stat.st_uid != os.getuid() or backup_stat.st_gid != os.getgid():
+        raise AssertionError(
+            "backup-контейнер создал файл не от реального UID/GID пользователя обслуживания: "
+            f"{backup_stat.st_uid}:{backup_stat.st_gid} != {os.getuid()}:{os.getgid()}"
+        )
+    container_id = run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--user",
+            f"{os.getuid()}:{os.getgid()}",
+            "--entrypoint",
+            "sh",
+            POSTGRES_IMAGE,
+            "-c",
+            'printf \'%s:%s\' "$(id -u)" "$(id -g)"',
+        ],
+        timeout=120,
+        check=True,
+    ).stdout.strip()
+    if container_id != f"{os.getuid()}:{os.getgid()}" or container_id.startswith("0:"):
+        raise AssertionError(f"backup-контейнер работает не от ожидаемого UID:GID: {container_id}")
+    if stat.S_IMODE(backup_stat.st_mode) & 0o077:
         raise AssertionError("права файла резервной копии не ограничены владельцем")
 
     # Сценарии 19 и 20: retention 14 дней и сохранение посторонних файлов.

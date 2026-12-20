@@ -50,21 +50,31 @@ fi
 [[ "$domain" != "example.com" ]] || die "укажите реальный домен вместо example.com."
 [[ "$email" != "admin@example.com" ]] || die "укажите реальный email вместо admin@example.com."
 
+require_service_user
+
 example_file="${APP_DIR}/.env.production.example"
 [[ -f "$example_file" ]] || die "не найден шаблон ${example_file}."
 
+config_dir="$(dirname "$ENV_FILE")"
 if [[ -f "$ENV_FILE" ]]; then
-    info "Файл ${ENV_FILE} уже существует: существующие секреты не изменяются."
-    if [[ -r "$ENV_FILE" ]]; then
-        check_env_file_permissions
+    if [[ -d "$config_dir" ]]; then
+        check_private_directory "$config_dir" "конфигурации" 0
     fi
+    check_env_file_permissions
+    info "Файл ${ENV_FILE} уже существует: существующие секреты не изменяются."
     exit 0
 fi
 
-config_dir="$(dirname "$ENV_FILE")"
-if [[ ! -d "$config_dir" ]]; then
+if [[ -d "$config_dir" ]]; then
+    check_private_directory "$config_dir" "конфигурации" 1
+else
+    parent_dir="$(dirname "$config_dir")"
+    if [[ ! -d "$parent_dir" || ! -w "$parent_dir" || ! -x "$parent_dir" ]]; then
+        die "не удалось создать каталог конфигурации ${config_dir}: родительский каталог ${parent_dir} недоступен для записи пользователю $(id -un). Каталоги /opt/brighttodo/config, /opt/brighttodo/backups и /opt/brighttodo/state должны быть заранее созданы владельцем сервера с владельцем $(id -un); скрипт не использует root и не выполняет chown."
+    fi
     mkdir -p "$config_dir"
     chmod 700 "$config_dir"
+    check_path_owner "$config_dir" "Каталог конфигурации"
 fi
 
 python3 - "$example_file" "$ENV_FILE" "$domain" "$email" <<'PY'

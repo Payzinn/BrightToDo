@@ -61,6 +61,52 @@ now_utc() {
     date -u +%Y-%m-%dT%H:%M:%SZ
 }
 
+service_user_name() {
+    if [[ -n "${BRIGHTTODO_SERVICE_USER:-}" ]]; then
+        printf '%s' "$BRIGHTTODO_SERVICE_USER"
+    else
+        id -un
+    fi
+}
+
+require_service_user() {
+    local current_uid current_name expected_name recommended_user
+    current_uid="$(id -u)"
+    current_name="$(id -un)"
+    expected_name="$(service_user_name)"
+    if [[ "$current_uid" == "0" ]]; then
+        recommended_user="${BRIGHTTODO_SERVICE_USER:-brighttodo}"
+        die "скрипты обслуживания BrightToDo не запускаются от root. Запустите от пользователя обслуживания: sudo -iu ${recommended_user}."
+    fi
+    if [[ -n "${BRIGHTTODO_SERVICE_USER:-}" ]]; then
+        if ! id -u "$expected_name" >/dev/null 2>&1; then
+            die "пользователь обслуживания из BRIGHTTODO_SERVICE_USER не найден: ${expected_name}."
+        fi
+        if [[ "$current_name" != "$expected_name" ]]; then
+            die "скрипт должен выполняться от пользователя обслуживания ${expected_name}, а запущен от ${current_name}. Используйте: sudo -iu ${expected_name}."
+        fi
+    fi
+}
+
+check_path_owner() {
+    local path="$1"
+    local label="$2"
+    local current_uid owner_uid owner_name current_name
+    current_uid="$(id -u)"
+    current_name="$(id -un)"
+    owner_uid="$(stat -c '%u' "$path" 2>/dev/null || true)"
+    if [[ ! "$owner_uid" =~ ^[0-9]+$ ]]; then
+        die "не удалось определить владельца ${label}: ${path}."
+    fi
+    if [[ "$owner_uid" != "$current_uid" ]]; then
+        owner_name="$(stat -c '%U' "$path" 2>/dev/null || true)"
+        if [[ -z "$owner_name" || "$owner_name" == "UNKNOWN" ]]; then
+            owner_name="$owner_uid"
+        fi
+        die "${label} принадлежит пользователю ${owner_name}, а скрипт запущен от ${current_name}. Запустите обслуживание от ${owner_name}: sudo -iu ${owner_name}. Скрипты не меняют владельца и не выполняют рекурсивный chown."
+    fi
+}
+
 require_cmd() {
     local name="$1"
     local hint="${2:-}"
@@ -210,6 +256,7 @@ validate_env_security() {
 }
 
 load_config() {
+    require_service_user
     parse_env_file "$ENV_FILE"
     if [[ -z "$COMPOSE_PROJECT" ]]; then
         COMPOSE_PROJECT="$(env_get BRIGHTTODO_COMPOSE_PROJECT "brighttodo-prod")"
@@ -237,6 +284,7 @@ load_config() {
 
 check_env_file_permissions() {
     [[ -f "$ENV_FILE" && -r "$ENV_FILE" ]] || die "файл production-конфигурации недоступен: $ENV_FILE"
+    check_path_owner "$ENV_FILE" "Файл production-конфигурации"
     local mode
     mode="$(stat -c '%a' "$ENV_FILE")"
     if (( 8#$mode & 8#077 )); then
@@ -249,8 +297,12 @@ check_private_directory() {
     local label="$2"
     local require_write="${3:-1}"
     [[ -d "$path" ]] || die "каталог ${label} не найден: ${path}."
+    check_path_owner "$path" "Каталог ${label}"
+    if [[ ! -r "$path" || ! -x "$path" ]]; then
+        die "каталог ${label} недоступен для чтения или перехода: ${path}. Проверьте права и владельца; запускайте от $(id -un) и не используйте root."
+    fi
     if [[ "$require_write" == "1" && ! -w "$path" ]]; then
-        die "каталог ${label} недоступен для записи: ${path}."
+        die "каталог ${label} недоступен для записи: ${path}. Проверьте права и владельца; запускайте от $(id -un). Скрипты не меняют владельца и не выполняют рекурсивный chown."
     fi
     local mode
     mode="$(stat -c '%a' "$path")"
@@ -259,17 +311,37 @@ check_private_directory() {
     fi
 }
 
+check_runtime_state_paths() {
+    local path label
+    for spec in \
+        "${STATE_FILE}|Файл состояния deployment" \
+        "${DEPLOY_LOCK_FILE}|Lock-файл deployment" \
+        "${BACKUP_LOCK_FILE}|Lock-файл резервной копии"; do
+        IFS='|' read -r path label <<< "$spec"
+        if [[ -e "$path" ]]; then
+            [[ -f "$path" ]] || die "${label} должен быть обычным файлом: ${path}."
+            check_path_owner "$path" "$label"
+            if [[ ! -r "$path" || ! -w "$path" ]]; then
+                die "${label} недоступен для чтения или записи: ${path}. Проверьте владельца и права; запускайте от $(id -un) без root."
+            fi
+            local lock_mode
+            lock_mode="$(stat -c '%a' "$path")"
+            if (( 8#$lock_mode & 8#022 )); then
+                die "права ${label} должны исключать запись группой и другими пользователями (chmod 600): ${path}."
+            fi
+        fi
+    done
+}
+
 require_runtime_layout() {
+    require_service_user
     [[ -d "$CONFIG_DIR" ]] || die "каталог конфигурации не найден: ${CONFIG_DIR}."
+    check_private_directory "$CONFIG_DIR" "конфигурации" 0
     [[ -f "$ENV_FILE" ]] || die "не найден файл production-конфигурации: ${ENV_FILE}."
     check_env_file_permissions
-    local config_mode
-    config_mode="$(stat -c '%a' "$CONFIG_DIR")"
-    if (( 8#$config_mode & 8#022 )); then
-        die "каталог конфигурации доступен для записи группе или другим пользователям; установите chmod 700: ${CONFIG_DIR}."
-    fi
     check_private_directory "$BRIGHTTODO_BACKUP_DIR" "резервных копий" 1
     check_private_directory "$BRIGHTTODO_STATE_DIR" "состояния deployment" 1
+    check_runtime_state_paths
 }
 
 check_utilities() {
@@ -799,7 +871,7 @@ run_backup_operation() {
     [[ -n "$postgres_cid" ]] || die "контейнер postgres не найден; резервная копия невозможна."
     [[ "$(docker inspect -f '{{.State.Status}}' "$postgres_cid" 2>/dev/null || true)" == "running" ]] || die "PostgreSQL не запущен; резервная копия невозможна."
 
-    local output backup_name backup_path mode
+    local output backup_name backup_path mode backup_uid backup_gid
     if ! output="$(docker run --rm --user "$(id -u):$(id -g)" \
         --network "${COMPOSE_PROJECT}_backend" \
         --env-file "$ENV_FILE" \
@@ -821,15 +893,21 @@ run_backup_operation() {
         error "файл резервной копии не создан или пуст: ${backup_path}."
         return 1
     fi
-    mode="$(stat -c '%a' "$backup_path")"
-    if [[ "$mode" != "600" && "$mode" != "400" ]]; then
-        error "права файла резервной копии должны быть 600."
+    backup_uid="$(stat -c '%u' "$backup_path")"
+    backup_gid="$(stat -c '%g' "$backup_path")"
+    if [[ "$backup_uid" != "$(id -u)" || "$backup_gid" != "$(id -g)" ]]; then
+        error "файл резервной копии создан не от пользователя обслуживания $(id -un) (UID $(id -u), GID $(id -g)): ${backup_path}. Запускайте backup.sh без root; проверьте владельца ${BRIGHTTODO_BACKUP_DIR}."
         return 1
     fi
-    if ! docker run --rm --entrypoint pg_restore \
+    mode="$(stat -c '%a' "$backup_path")"
+    if [[ "$mode" != "600" && "$mode" != "400" ]]; then
+        error "права файла резервной копии должны быть 600 или 400."
+        return 1
+    fi
+    if ! docker run --rm --user "$(id -u):$(id -g)" --entrypoint pg_restore \
         -v "${BRIGHTTODO_BACKUP_DIR}:/backups:ro" "$POSTGRES_IMAGE" \
         --list "/backups/${backup_name}" >/dev/null 2>&1; then
-        error "проверка созданной резервной копии через pg_restore --list не прошла."
+        error "проверка созданной резервной копии через pg_restore --list не прошла от UID $(id -u):$(id -g)."
         return 1
     fi
     # shellcheck disable=SC2034

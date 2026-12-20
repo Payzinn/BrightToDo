@@ -26,6 +26,8 @@ EOF
         ;;
 esac
 
+require_service_user
+
 status_config_ok=0
 status_config_error=""
 if [[ ! -f "$ENV_FILE" ]]; then

@@ -436,6 +436,8 @@ jobs:
           REALTIME_REVALIDATE_SECONDS=2
           LOGIN_RATE_LIMIT_MAX_ATTEMPTS=100
           LOGIN_RATE_LIMIT_WINDOW_SECONDS=900
+          LOGIN_IP_RATE_LIMIT_ATTEMPTS=1000
+          LOGIN_IP_RATE_LIMIT_WINDOW_SECONDS=900
           FORWARDED_ALLOW_IPS=172.30.0.10
           LOG_MAX_SIZE=10m
           LOG_MAX_FILE=3
@@ -486,6 +488,11 @@ jobs:
           assert app_env["APP_DEBUG"] == "false"
           assert app_env["SESSION_COOKIE_SECURE"] == "true"
           assert app_env["FORWARDED_ALLOW_IPS"] == "172.30.0.10"
+          assert app_env["REGISTRATION_MODE"] == "open"
+          assert app_env["MAX_OWNED_COMPANIES"] == "10"
+          assert app_env["MAX_ACTIVE_TASKS_PER_BOARD"] == "3000"
+          assert app_env["WS_MAX_CONNECTIONS_TOTAL"] == "500"
+          assert app_env["MAX_JSON_BODY_BYTES"] == "262144"
           assert "POSTGRES_TEST_DB" not in services["postgres"]["environment"]
           assert services["migrate"]["command"] == ["python", "-m", "alembic", "upgrade", "head"]
           assert services["migrate"]["restart"] == "no"
@@ -914,12 +921,15 @@ jobs:
           shellcheck -x scripts/deploy/*.sh scripts/backup/backup.sh scripts/backup/restore.sh scripts/ci/wait_for_stack.sh scripts/postgres/init-test-db.sh
           unit_tmp="$(mktemp -d)"
           trap 'rm -rf "$unit_tmp"' EXIT
+          if ! id -u brighttodo >/dev/null 2>&1; then
+            sudo useradd --system --no-create-home --shell /usr/sbin/nologin brighttodo
+          fi
           sed \
             -e "s#^ExecStart=/opt/brighttodo/app/scripts/deploy/backup.sh#ExecStart=$PWD/scripts/deploy/backup.sh#" \
-            -e 's/^User=brighttodo$/User=root/' \
-            -e 's/^Group=brighttodo$/Group=root/' \
             deploy/systemd/brighttodo-backup.service > "$unit_tmp/brighttodo-backup.service"
           cp deploy/systemd/brighttodo-backup.timer "$unit_tmp/"
+          grep -qx 'User=brighttodo' "$unit_tmp/brighttodo-backup.service"
+          grep -qx 'Group=brighttodo' "$unit_tmp/brighttodo-backup.service"
           systemd-analyze verify "$unit_tmp/brighttodo-backup.service" "$unit_tmp/brighttodo-backup.timer"
           systemd-analyze calendar '*-*-* 03:00:00 UTC' | head -n 8
 

@@ -43,6 +43,7 @@ acquire_shared_deploy_lock_for_restore
 backup_filename="$backup_arg"
 backup_path="${BRIGHTTODO_BACKUP_DIR}/${backup_filename}"
 [[ -f "$backup_path" && -r "$backup_path" && -s "$backup_path" ]] || die "файл резервной копии не найден или пуст в ${BRIGHTTODO_BACKUP_DIR}: ${backup_filename}."
+check_path_owner "$backup_path" "Файл резервной копии"
 
 postgres_cid="$(compose ps -q postgres 2>/dev/null || true)"
 [[ -n "$postgres_cid" ]] || die "контейнер postgres не найден; восстановление в отдельную базу требует запущенного PostgreSQL."
