@@ -58,6 +58,10 @@ def auth_database(
     monkeypatch.setenv("CSRF_COOKIE_NAME", CSRF_COOKIE_NAME)
     monkeypatch.setenv("LOGIN_RATE_LIMIT_MAX_ATTEMPTS", "5")
     monkeypatch.setenv("LOGIN_RATE_LIMIT_WINDOW_SECONDS", "900")
+    monkeypatch.setenv("LOGIN_IP_RATE_LIMIT_ATTEMPTS", "1000")
+    monkeypatch.setenv("LOGIN_IP_RATE_LIMIT_WINDOW_SECONDS", "900")
+    monkeypatch.setenv("REGISTER_RATE_LIMIT_ATTEMPTS", "1000")
+    monkeypatch.setenv("REGISTER_RATE_LIMIT_WINDOW_SECONDS", "1800")
     run_async(reset_test_database_schema(test_database_url))
     command.upgrade(Config(str(ALEMBIC_INI)), "head")
     return test_database_url

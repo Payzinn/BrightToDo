@@ -7,6 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import FormData
 
 from app.core.config import (
+    get_register_rate_limit_attempts,
+    get_register_rate_limit_window_seconds,
+    get_registration_mode,
     get_session_cookie_name,
     get_session_cookie_secure,
     get_session_ttl_seconds,
@@ -35,18 +38,32 @@ from app.modules.auth.service import (
     login_user,
     logout_user,
     register_user,
+    registration_rate_limiter,
 )
+from app.modules.companies.exceptions import CompanyError
 from app.modules.companies.invitations import INVITATION_COOKIE_NAME
-from app.modules.companies.service import list_user_companies
+from app.modules.companies.service import (
+    InvitationDetails,
+    get_invitation_details,
+    list_user_companies,
+    register_user_with_invitation,
+)
 from app.modules.users.models import User
 
 router = APIRouter()
 
 LOGIN_ERROR_MESSAGE = "Неверная почта или пароль"
 REGISTER_SUCCESS_MESSAGE = "Регистрация завершена. Теперь войдите в аккаунт."
+REGISTER_INVITED_SUCCESS_MESSAGE = (
+    "Регистрация завершена. Вы вступили в компанию. Теперь войдите в аккаунт."
+)
 CSRF_ERROR_MESSAGE = "Недействительный CSRF-токен. Обновите страницу и попробуйте снова."
 RATE_LIMIT_ERROR_MESSAGE = "Слишком много попыток входа. Попробуйте позже."
+REGISTER_RATE_LIMIT_ERROR_MESSAGE = "Слишком много попыток регистрации. Попробуйте позже."
 EMAIL_EXISTS_ERROR_MESSAGE = "Пользователь с такой почтой уже зарегистрирован"
+EMAIL_EXISTS_INVITATION_MESSAGE = (
+    "Пользователь с такой почтой уже зарегистрирован. Войдите, чтобы принять приглашение."
+)
 
 
 async def _read_form(request: Request) -> FormData:
@@ -66,6 +83,28 @@ def _display_email(form: FormData) -> str:
 def _display_name_value(form: FormData) -> str:
     display_name = _form_string(form, "display_name")
     return display_name if len(display_name) <= 50 else ""
+
+
+async def _invitation_details_or_error(
+    db: AsyncSession,
+    token: str,
+) -> tuple[InvitationDetails | None, CompanyError | None]:
+    if not token:
+        return None, None
+    try:
+        return await get_invitation_details(db, token), None
+    except CompanyError as error:
+        return None, error
+
+
+def _clear_invitation_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=INVITATION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=get_session_cookie_secure(),
+    )
 
 
 def _validation_messages(error: ValidationError) -> list[str]:
@@ -155,10 +194,42 @@ def _csrf_forbidden_response() -> HTMLResponse:
 
 
 @router.get("/register", response_class=HTMLResponse)
-async def register_page(request: Request, current_user: OptionalCurrentUser) -> Response:
+async def register_page(
+    request: Request,
+    current_user: OptionalCurrentUser,
+    db: Annotated[AsyncSession, Depends(get_session)],
+) -> Response:
     if current_user is not None:
         return _redirect("/dashboard")
-    return _render_page(request, "register.html")
+    mode = get_registration_mode()
+    if mode != "invite_only":
+        return _render_page(request, "register.html")
+    invitation_token = (request.cookies.get(INVITATION_COOKIE_NAME) or "").strip()
+    if not invitation_token:
+        return _render_page(
+            request,
+            "register.html",
+            context={"registration_closed": True},
+        )
+    details, error = await _invitation_details_or_error(db, invitation_token)
+    if error is not None or details is None:
+        return _render_page(
+            request,
+            "register.html",
+            context={
+                "registration_closed": True,
+                "errors": [error.message] if error is not None else [],
+            },
+            status_code=error.status_code if error is not None else 400,
+        )
+    return _render_page(
+        request,
+        "register.html",
+        context={
+            "invitation_details": details,
+            "invitation_token": invitation_token,
+        },
+    )
 
 
 @router.post("/register")
@@ -166,15 +237,105 @@ async def register_submit(
     request: Request,
     db: Annotated[AsyncSession, Depends(get_session)],
 ) -> Response:
+    mode = get_registration_mode()
     form = await _read_form(request)
+    invitation_token = ""
+    if mode == "invite_only":
+        invitation_token = (
+            _form_string(form, "invitation_token").strip()
+            or (request.cookies.get(INVITATION_COOKIE_NAME) or "").strip()
+        )
+        if not invitation_token:
+            return _render_page(
+                request,
+                "register.html",
+                context={"registration_closed": True},
+                status_code=403,
+            )
+
     if not is_valid_csrf_submission(request, form.get("csrf_token")):
+        context: dict[str, object] = {
+            "errors": [CSRF_ERROR_MESSAGE],
+            "email": _display_email(form),
+        }
+        if mode == "invite_only":
+            details, error = await _invitation_details_or_error(db, invitation_token)
+            if details is not None:
+                context.update(
+                    invitation_details=details,
+                    invitation_token=invitation_token,
+                )
+            else:
+                context["registration_closed"] = True
+                if error is not None:
+                    context["errors"] = [error.message]
         return _render_page(
             request,
             "register.html",
-            context={"errors": [CSRF_ERROR_MESSAGE], "email": _display_email(form)},
+            context=context,
             status_code=403,
             force_new_csrf=True,
         )
+
+    client_ip = request.client.host if request.client is not None else "unknown"
+    rate_limit_key = (client_ip,)
+    rate_limit_attempts = get_register_rate_limit_attempts()
+    rate_limit_window = get_register_rate_limit_window_seconds()
+    if not registration_rate_limiter.is_allowed(
+        rate_limit_key,
+        max_attempts=rate_limit_attempts,
+        window_seconds=rate_limit_window,
+    ):
+        retry_after = registration_rate_limiter.retry_after_seconds(
+            rate_limit_key,
+            max_attempts=rate_limit_attempts,
+            window_seconds=rate_limit_window,
+        )
+        context = {
+            "errors": [REGISTER_RATE_LIMIT_ERROR_MESSAGE],
+            "email": _display_email(form),
+            "display_name": _display_name_value(form),
+        }
+        if mode == "invite_only":
+            details, error = await _invitation_details_or_error(db, invitation_token)
+            if details is not None:
+                context.update(
+                    invitation_details=details,
+                    invitation_token=invitation_token,
+                )
+            else:
+                context["registration_closed"] = True
+                if error is not None:
+                    context["errors"] = [error.message]
+        response = _render_page(
+            request,
+            "register.html",
+            context=context,
+            status_code=429,
+        )
+        response.headers["Retry-After"] = str(retry_after)
+        return response
+    registration_rate_limiter.record_attempt(
+        rate_limit_key,
+        window_seconds=rate_limit_window,
+    )
+
+    invitation_details: InvitationDetails | None = None
+    if mode == "invite_only":
+        invitation_details, invitation_error = await _invitation_details_or_error(
+            db, invitation_token
+        )
+        if invitation_error is not None or invitation_details is None:
+            return _render_page(
+                request,
+                "register.html",
+                context={
+                    "registration_closed": True,
+                    "errors": [invitation_error.message] if invitation_error else [],
+                },
+                status_code=invitation_error.status_code if invitation_error else 400,
+            )
+
     try:
         data = RegistrationData.model_validate(
             {
@@ -185,16 +346,52 @@ async def register_submit(
             }
         )
     except ValidationError as error:
+        context = {
+            "errors": _validation_messages(error),
+            "email": _display_email(form),
+            "display_name": _display_name_value(form),
+        }
+        if invitation_details is not None:
+            context.update(
+                invitation_details=invitation_details,
+                invitation_token=invitation_token,
+            )
         return _render_page(
             request,
             "register.html",
-            context={
-                "errors": _validation_messages(error),
-                "email": _display_email(form),
-                "display_name": _display_name_value(form),
-            },
+            context=context,
             status_code=400,
         )
+
+    if mode == "invite_only":
+        try:
+            _user, _member = await register_user_with_invitation(
+                db,
+                email=data.email,
+                password=data.password,
+                display_name=data.display_name,
+                raw_token=invitation_token,
+            )
+        except EmailAlreadyRegisteredError:
+            return _render_page(
+                request,
+                "register.html",
+                context={
+                    "errors": [EMAIL_EXISTS_INVITATION_MESSAGE],
+                    "email": data.email,
+                    "display_name": _display_name_value(form),
+                    "invitation_details": invitation_details,
+                    "invitation_token": invitation_token,
+                },
+                status_code=409,
+            )
+        response = _redirect(
+            "/login?registered=1&invited=1",
+            csrf_value=create_csrf_value(),
+        )
+        _clear_invitation_cookie(response)
+        return response
+
     try:
         await register_user(
             db,
@@ -222,7 +419,10 @@ async def login_page(request: Request, current_user: OptionalCurrentUser) -> Res
         return _redirect("/dashboard")
     context: dict[str, object] = {}
     if request.query_params.get("registered") == "1":
-        context["success_message"] = REGISTER_SUCCESS_MESSAGE
+        if request.query_params.get("invited") == "1":
+            context["success_message"] = REGISTER_INVITED_SUCCESS_MESSAGE
+        else:
+            context["success_message"] = REGISTER_SUCCESS_MESSAGE
     if request.cookies.get(INVITATION_COOKIE_NAME):
         context["invitation_pending"] = True
     return _render_page(request, "login.html", context=context)
@@ -257,13 +457,15 @@ async def login_submit(
             password=data.password,
             client_ip=client_ip,
         )
-    except LoginRateLimitedError:
-        return _render_page(
+    except LoginRateLimitedError as error:
+        response = _render_page(
             request,
             "login.html",
             context={"errors": [RATE_LIMIT_ERROR_MESSAGE], "email": email_value},
             status_code=429,
         )
+        response.headers["Retry-After"] = str(error.retry_after_seconds)
+        return response
     if result is None:
         return _render_page(
             request,

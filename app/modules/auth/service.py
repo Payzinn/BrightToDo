@@ -6,6 +6,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import (
+    get_login_ip_rate_limit_attempts,
+    get_login_ip_rate_limit_window_seconds,
     get_login_rate_limit_max_attempts,
     get_login_rate_limit_window_seconds,
     get_session_ttl_seconds,
@@ -31,6 +33,8 @@ POSTGRES_UNIQUE_VIOLATION = "23505"
 MAX_SESSION_TOKEN_LENGTH = 256
 
 login_rate_limiter = LoginRateLimiter()
+login_ip_rate_limiter = LoginRateLimiter()
+registration_rate_limiter = LoginRateLimiter()
 
 
 class EmailAlreadyRegisteredError(Exception):
@@ -38,7 +42,9 @@ class EmailAlreadyRegisteredError(Exception):
 
 
 class LoginRateLimitedError(Exception):
-    pass
+    def __init__(self, retry_after_seconds: int = 1) -> None:
+        self.retry_after_seconds = max(1, int(retry_after_seconds))
+        super().__init__("Слишком много попыток входа. Попробуйте позже.")
 
 
 def is_email_unique_violation(error: IntegrityError) -> bool:
@@ -101,18 +107,47 @@ async def login_user(
 ) -> tuple[User, str] | None:
     normalized_email = normalize_email(email)
     rate_limit_key = (client_ip, normalized_email)
+    ip_rate_limit_key = (client_ip,)
     max_attempts = get_login_rate_limit_max_attempts()
     window_seconds = get_login_rate_limit_window_seconds()
-    if not login_rate_limiter.is_allowed(
+    ip_max_attempts = get_login_ip_rate_limit_attempts()
+    ip_window_seconds = get_login_ip_rate_limit_window_seconds()
+    pair_allowed = login_rate_limiter.is_allowed(
         rate_limit_key,
         max_attempts=max_attempts,
         window_seconds=window_seconds,
-    ):
-        raise LoginRateLimitedError
+    )
+    ip_allowed = login_ip_rate_limiter.is_allowed(
+        ip_rate_limit_key,
+        max_attempts=ip_max_attempts,
+        window_seconds=ip_window_seconds,
+    )
+    if not pair_allowed or not ip_allowed:
+        retry_after = 0
+        if not pair_allowed:
+            retry_after = max(
+                retry_after,
+                login_rate_limiter.retry_after_seconds(
+                    rate_limit_key,
+                    max_attempts=max_attempts,
+                    window_seconds=window_seconds,
+                ),
+            )
+        if not ip_allowed:
+            retry_after = max(
+                retry_after,
+                login_ip_rate_limiter.retry_after_seconds(
+                    ip_rate_limit_key,
+                    max_attempts=ip_max_attempts,
+                    window_seconds=ip_window_seconds,
+                ),
+            )
+        raise LoginRateLimitedError(retry_after)
 
     user = await _verify_credentials(db, normalized_email, password)
     if user is None:
         login_rate_limiter.record_failure(rate_limit_key, window_seconds=window_seconds)
+        login_ip_rate_limiter.record_failure(ip_rate_limit_key, window_seconds=ip_window_seconds)
         return None
 
     now = datetime.now(UTC)

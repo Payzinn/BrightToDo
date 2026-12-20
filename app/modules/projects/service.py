@@ -5,6 +5,7 @@ from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_max_projects_per_company
 from app.modules.boards.models import Board, BoardColumn
 from app.modules.companies.exceptions import (
     CompanyError,
@@ -81,6 +82,15 @@ async def create_project(
             raise CompanyNotFoundError()
         if not fresh_access.can(Permission.PROJECT_CREATE.value):
             raise PermissionDeniedError()
+        active_projects = await _count_active_projects(db, fresh_access.company.id)
+        max_projects = get_max_projects_per_company()
+        if active_projects >= max_projects:
+            raise CompanyError(
+                f"В компании уже {max_projects} активных проектов — это максимальное "
+                "количество. Архивируйте или удалите проект, чтобы создать новый.",
+                status_code=409,
+                details={"code": "project_quota_exceeded"},
+            )
         project = Project(
             company_id=fresh_access.company.id,
             name=data.name,
@@ -161,6 +171,17 @@ async def _lock_company_exclusive(db: AsyncSession, company_id: uuid.UUID) -> Co
     if company is None:
         raise CompanyNotFoundError()
     return company
+
+
+async def _count_active_projects(db: AsyncSession, company_id: uuid.UUID) -> int:
+    return int(
+        await db.scalar(
+            select(func.count())
+            .select_from(Project)
+            .where(Project.company_id == company_id, Project.archived_at.is_(None))
+        )
+        or 0
+    )
 
 
 async def update_project(
@@ -270,12 +291,22 @@ async def archive_project(db: AsyncSession, access: ProjectAccess) -> Project:
 async def restore_project(db: AsyncSession, access: ProjectAccess) -> Project:
     if not access.can(Permission.PROJECT_EDIT.value):
         raise PermissionDeniedError()
+    await _lock_company_exclusive(db, access.project.company_id)
     project, _board = await _lock_project(db, access.project.id)
     fresh_access = await build_project_access(db, project, access.user_id)
     if not fresh_access.can(Permission.PROJECT_EDIT.value):
         raise PermissionDeniedError()
     if project.archived_at is None:
         raise CompanyError("Проект не находится в архиве", status_code=409)
+    active_projects = await _count_active_projects(db, fresh_access.project.company_id)
+    max_projects = get_max_projects_per_company()
+    if active_projects >= max_projects:
+        raise CompanyError(
+            f"Нельзя восстановить проект: в компании уже {max_projects} активных проектов. "
+            "Архивируйте или удалите другой проект.",
+            status_code=409,
+            details={"code": "project_quota_exceeded"},
+        )
     project.archived_at = None
     project.updated_at = utc_now()
     await publish_access_changed(db, project_id=project.id)

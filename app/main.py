@@ -67,17 +67,21 @@ async def company_error_handler(
     request: Request,
     exc: CompanyError,
 ) -> HTMLResponse | JSONResponse:
+    headers = exc.headers or None
     if request.url.path.startswith("/api/"):
         content: dict[str, object] = {"detail": exc.message}
         content.update(exc.details)
-        return JSONResponse(content=content, status_code=exc.status_code)
+        return JSONResponse(content=content, status_code=exc.status_code, headers=headers)
     response = templates.TemplateResponse(
         request=request,
         name="error.html",
         context={"status_code": exc.status_code, "message": exc.message},
         status_code=exc.status_code,
+        headers=headers,
     )
     response.headers["Cache-Control"] = "no-store"
+    if headers:
+        response.headers.update(headers)
     return response
 
 

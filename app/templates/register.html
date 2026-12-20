@@ -1,82 +1,116 @@
 {% extends "base.html" %}
 
-{% block title %}Регистрация — BrightToDo{% endblock %}
+{% block title %}{% if registration_closed %}Регистрация закрыта{% else %}Регистрация{% endif %} — BrightToDo{% endblock %}
 
 {% block content %}
 <section class="auth-card card">
-    <p class="eyebrow">Новый аккаунт</p>
-    <h1>Регистрация</h1>
-
-    {% if errors %}
-        <div class="alert alert-error" role="alert">
-            <ul>
-                {% for error in errors %}
-                    <li>{{ error }}</li>
-                {% endfor %}
-            </ul>
+    {% if registration_closed %}
+        <p class="eyebrow">Новый аккаунт</p>
+        <h1>Регистрация закрыта</h1>
+        <div class="alert alert-info" role="status">
+            Регистрация новых пользователей сейчас закрыта. Присоединиться к компании можно только по приглашению.
         </div>
+        {% if errors %}
+            <div class="alert alert-error" role="alert">
+                <ul>
+                    {% for error in errors %}
+                        <li>{{ error }}</li>
+                    {% endfor %}
+                </ul>
+            </div>
+        {% endif %}
+        <p>Если у вас уже есть аккаунт, войдите. Чтобы присоединиться к новой компании, откройте полученную ссылку-приглашение.</p>
+        <div class="actions">
+            <a class="button" href="/login">Войти</a>
+            <a class="button button-secondary" href="/">На главную</a>
+        </div>
+    {% else %}
+        <p class="eyebrow">Новый аккаунт</p>
+        <h1>Регистрация</h1>
+
+        {% if invitation_details %}
+            <div class="alert alert-info" role="status">
+                Регистрация по приглашению в компанию «{{ invitation_details.company_name }}»
+                с ролью «{{ invitation_details.role_name }}». После регистрации вы сразу вступите в компанию.
+            </div>
+        {% endif %}
+
+        {% if errors %}
+            <div class="alert alert-error" role="alert">
+                <ul>
+                    {% for error in errors %}
+                        <li>{{ error }}</li>
+                    {% endfor %}
+                </ul>
+            </div>
+        {% endif %}
+
+        <form class="form" method="post" action="/register">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            {% if invitation_token %}
+                <input type="hidden" name="invitation_token" value="{{ invitation_token }}">
+            {% endif %}
+
+            <div class="field">
+                <label for="email">Email</label>
+                <input
+                    id="email"
+                    name="email"
+                    type="email"
+                    autocomplete="email"
+                    value="{{ email|default('') }}"
+                    required
+                >
+            </div>
+
+            <div class="field">
+                <label for="display_name">Имя (необязательно)</label>
+                <input
+                    id="display_name"
+                    name="display_name"
+                    type="text"
+                    maxlength="50"
+                    autocomplete="name"
+                    value="{{ display_name|default('') }}"
+                >
+            </div>
+
+            <div class="field">
+                <label for="password">Пароль</label>
+                <input
+                    id="password"
+                    name="password"
+                    type="password"
+                    autocomplete="new-password"
+                    minlength="15"
+                    maxlength="128"
+                    aria-describedby="password-hint"
+                    required
+                >
+                <p class="hint" id="password-hint">
+                    От 15 до 128 символов. Можно использовать пробелы и любые символы.
+                </p>
+            </div>
+
+            <div class="field">
+                <label for="password_confirmation">Подтверждение пароля</label>
+                <input
+                    id="password_confirmation"
+                    name="password_confirmation"
+                    type="password"
+                    autocomplete="new-password"
+                    minlength="15"
+                    maxlength="128"
+                    required
+                >
+            </div>
+
+            <button class="button button-block" type="submit">
+                {% if invitation_token %}Зарегистрироваться и вступить{% else %}Зарегистрироваться{% endif %}
+            </button>
+        </form>
+
+        <p class="form-footer">Уже есть аккаунт? <a href="/login">Войти</a></p>
     {% endif %}
-
-    <form class="form" method="post" action="/register">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-
-        <div class="field">
-            <label for="email">Email</label>
-            <input
-                id="email"
-                name="email"
-                type="email"
-                autocomplete="email"
-                value="{{ email|default('') }}"
-                required
-            >
-        </div>
-
-        <div class="field">
-            <label for="display_name">Имя (необязательно)</label>
-            <input
-                id="display_name"
-                name="display_name"
-                type="text"
-                maxlength="50"
-                autocomplete="name"
-                value="{{ display_name|default('') }}"
-            >
-        </div>
-
-        <div class="field">
-            <label for="password">Пароль</label>
-            <input
-                id="password"
-                name="password"
-                type="password"
-                autocomplete="new-password"
-                minlength="15"
-                maxlength="128"
-                aria-describedby="password-hint"
-                required
-            >
-            <p class="hint" id="password-hint">
-                От 15 до 128 символов. Можно использовать пробелы и любые символы.
-            </p>
-        </div>
-
-        <div class="field">
-            <label for="password_confirmation">Подтверждение пароля</label>
-            <input
-                id="password_confirmation"
-                name="password_confirmation"
-                type="password"
-                autocomplete="new-password"
-                minlength="15"
-                maxlength="128"
-                required
-            >
-        </div>
-
-        <button class="button button-block" type="submit">Зарегистрироваться</button>
-    </form>
-
-    <p class="form-footer">Уже есть аккаунт? <a href="/login">Войти</a></p>
 </section>
 {% endblock %}

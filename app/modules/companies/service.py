@@ -8,7 +8,15 @@ from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.security import verify_password
+from app.core.config import (
+    get_invitation_rate_limit_attempts,
+    get_invitation_rate_limit_window_seconds,
+    get_max_active_invitations_per_company,
+    get_max_owned_companies,
+)
+from app.core.security import hash_password, verify_password
+from app.modules.auth.rate_limit import LoginRateLimiter
+from app.modules.auth.service import EmailAlreadyRegisteredError, is_email_unique_violation
 from app.modules.companies.exceptions import (
     CompanyError,
     CompanyNotFoundError,
@@ -50,9 +58,11 @@ from app.modules.companies.schemas import (
     RoleUpdateData,
 )
 from app.modules.realtime.notifications import publish_access_changed
-from app.modules.users.models import User
+from app.modules.users.models import User, normalize_email
 
 DEFAULT_PAGE_SIZE = 20
+
+invitation_rate_limiter = LoginRateLimiter()
 
 
 @dataclass(frozen=True)
@@ -318,6 +328,26 @@ async def list_user_companies(db: AsyncSession, user_id: uuid.UUID) -> list[User
 async def create_company(db: AsyncSession, *, owner: User, data: CompanyData) -> Company:
     now = utc_now()
     try:
+        await db.execute(
+            select(User)
+            .where(User.id == owner.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        owned_companies = int(
+            await db.scalar(
+                select(func.count()).select_from(Company).where(Company.owner_id == owner.id)
+            )
+            or 0
+        )
+        max_owned_companies = get_max_owned_companies()
+        if owned_companies >= max_owned_companies:
+            raise CompanyError(
+                f"У вас уже {max_owned_companies} собственных компаний — это максимальное "
+                "количество. Удалите ненужную компанию или передайте её другому владельцу.",
+                status_code=409,
+                details={"code": "company_quota_exceeded"},
+            )
         company = Company(
             name=data.name,
             description=data.description,
@@ -966,6 +996,28 @@ async def transfer_ownership(
     if "owner" not in roles or "admin" not in roles:
         raise CompanyError("Стандартные роли компании не найдены", status_code=500)
     now = utc_now()
+    await db.execute(
+        select(User)
+        .where(User.id == target_member.user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    recipient_owned_companies = int(
+        await db.scalar(
+            select(func.count())
+            .select_from(Company)
+            .where(Company.owner_id == target_member.user_id)
+        )
+        or 0
+    )
+    max_owned_companies = get_max_owned_companies()
+    if recipient_owned_companies >= max_owned_companies:
+        raise CompanyError(
+            "Нельзя передать владение: у участника уже "
+            f"{max_owned_companies} собственных компаний — это максимальное количество.",
+            status_code=409,
+            details={"code": "company_quota_exceeded"},
+        )
     company.owner_id = target_member.user_id
     company.updated_at = now
     target_member.role_id = roles["owner"].id
@@ -1057,23 +1109,64 @@ async def create_invitation(
 ) -> tuple[CompanyInvitation, str]:
     if not access.can(Permission.MEMBER_INVITE.value):
         raise PermissionDeniedError()
-    await _lock_company_for_update(db, access.company.id)
-    role, role_permissions = await get_company_role(db, access.company.id, data.role_id)
-    if role.system_key == "owner":
-        raise PermissionDeniedError("Нельзя пригласить с ролью владельца")
-    _check_role_grant_allowed(access, role_permissions, action="создать приглашение")
-    raw_token = generate_invitation_token()
-    now = utc_now()
-    invitation = CompanyInvitation(
-        company_id=access.company.id,
-        created_by=access.member.user_id,
-        role_id=role.id,
-        token_hash=hash_invitation_token(raw_token),
-        created_at=now,
-        expires_at=now + INVITATION_TTL,
-    )
-    db.add(invitation)
+    rate_limit_key = (str(access.member.user_id),)
+    rate_limit_attempts = get_invitation_rate_limit_attempts()
+    rate_limit_window = get_invitation_rate_limit_window_seconds()
+    if not invitation_rate_limiter.is_allowed(
+        rate_limit_key,
+        max_attempts=rate_limit_attempts,
+        window_seconds=rate_limit_window,
+    ):
+        retry_after = invitation_rate_limiter.retry_after_seconds(
+            rate_limit_key,
+            max_attempts=rate_limit_attempts,
+            window_seconds=rate_limit_window,
+        )
+        raise CompanyError(
+            "Слишком много попыток создания приглашений. Попробуйте позже.",
+            status_code=429,
+            details={"code": "invitation_rate_limited", "retry_after_seconds": retry_after},
+            headers={"Retry-After": str(retry_after)},
+        )
+    invitation_rate_limiter.record_attempt(rate_limit_key, window_seconds=rate_limit_window)
     try:
+        await _lock_company_for_update(db, access.company.id)
+        role, role_permissions = await get_company_role(db, access.company.id, data.role_id)
+        if role.system_key == "owner":
+            raise PermissionDeniedError("Нельзя пригласить с ролью владельца")
+        _check_role_grant_allowed(access, role_permissions, action="создать приглашение")
+        now = utc_now()
+        active_invitations = int(
+            await db.scalar(
+                select(func.count())
+                .select_from(CompanyInvitation)
+                .where(
+                    CompanyInvitation.company_id == access.company.id,
+                    CompanyInvitation.used_at.is_(None),
+                    CompanyInvitation.revoked_at.is_(None),
+                    CompanyInvitation.expires_at > now,
+                )
+            )
+            or 0
+        )
+        max_active_invitations = get_max_active_invitations_per_company()
+        if active_invitations >= max_active_invitations:
+            raise CompanyError(
+                f"В компании уже {max_active_invitations} действующих приглашений. "
+                "Отзовите ненужные или дождитесь окончания их срока действия.",
+                status_code=409,
+                details={"code": "invitation_quota_exceeded"},
+            )
+        raw_token = generate_invitation_token()
+        invitation = CompanyInvitation(
+            company_id=access.company.id,
+            created_by=access.member.user_id,
+            role_id=role.id,
+            token_hash=hash_invitation_token(raw_token),
+            created_at=now,
+            expires_at=now + INVITATION_TTL,
+        )
+        db.add(invitation)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -1207,55 +1300,114 @@ async def get_invitation_details(db: AsyncSession, raw_token: str) -> Invitation
     )
 
 
+async def _lock_invitation_for_acceptance(
+    db: AsyncSession,
+    raw_token: str,
+) -> tuple[Company, CompanyInvitation, datetime]:
+    token = raw_token.strip()
+    if not token or len(token) > 256:
+        raise CompanyNotFoundError("Приглашение не найдено или недействительно")
+    initial = (
+        await db.execute(
+            select(CompanyInvitation).where(
+                CompanyInvitation.token_hash == hash_invitation_token(token)
+            )
+        )
+    ).scalar_one_or_none()
+    if initial is None:
+        raise CompanyNotFoundError("Приглашение не найдено или недействительно")
+
+    company = (
+        await db.execute(
+            select(Company)
+            .where(Company.id == initial.company_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if company is None:
+        raise CompanyNotFoundError()
+
+    invitation = (
+        await db.execute(
+            select(CompanyInvitation)
+            .where(CompanyInvitation.id == initial.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if invitation is None:
+        raise CompanyNotFoundError("Приглашение не найдено или недействительно")
+
+    now = utc_now()
+    if invitation.used_at is not None:
+        raise CompanyError("Приглашение уже использовано", status_code=400)
+    if invitation.revoked_at is not None:
+        raise CompanyError("Приглашение отозвано", status_code=400)
+    if invitation.expires_at <= now:
+        raise CompanyError("Срок действия приглашения истёк", status_code=400)
+    return company, invitation, now
+
+
+async def _resolve_invitation_role_and_inviter(
+    db: AsyncSession,
+    company: Company,
+    invitation: CompanyInvitation,
+) -> CompanyRole:
+    try:
+        role, role_permissions = await get_company_role(
+            db,
+            invitation.company_id,
+            invitation.role_id,
+        )
+    except CompanyError as exc:
+        raise CompanyError(
+            "Приглашение больше недействительно",
+            status_code=400,
+        ) from exc
+    if role.system_key == "owner":
+        raise PermissionDeniedError("Нельзя принять приглашение с ролью владельца")
+
+    inviter_member = (
+        await db.execute(
+            select(CompanyMember).where(
+                CompanyMember.company_id == invitation.company_id,
+                CompanyMember.user_id == invitation.created_by,
+            )
+        )
+    ).scalar_one_or_none()
+    if inviter_member is None:
+        raise CompanyError(
+            "Приглашение больше недействительно: пригласивший не состоит в компании",
+            status_code=400,
+        )
+    inviter_permissions = (
+        ALL_PERMISSIONS
+        if company.owner_id == invitation.created_by
+        else await load_role_permissions(db, inviter_member.role_id)
+    )
+    if not has_permission(inviter_permissions, Permission.MEMBER_INVITE.value):
+        raise CompanyError(
+            "Приглашение больше недействительно: у пригласившего недостаточно прав",
+            status_code=400,
+        )
+    if company.owner_id != invitation.created_by and not permissions_are_strict_subset(
+        role_permissions, inviter_permissions
+    ):
+        raise CompanyError(
+            "Приглашение больше недействительно: роль недоступна пригласившему",
+            status_code=400,
+        )
+    return role
+
+
 async def accept_invitation(
     db: AsyncSession,
     raw_token: str,
     user: User,
 ) -> CompanyMember:
-    token = raw_token.strip()
-    if not token or len(token) > 256:
-        raise CompanyNotFoundError("Приглашение не найдено или недействительно")
     try:
-        initial = (
-            await db.execute(
-                select(CompanyInvitation).where(
-                    CompanyInvitation.token_hash == hash_invitation_token(token)
-                )
-            )
-        ).scalar_one_or_none()
-        if initial is None:
-            raise CompanyNotFoundError("Приглашение не найдено или недействительно")
-
-        company = (
-            await db.execute(
-                select(Company)
-                .where(Company.id == initial.company_id)
-                .with_for_update(read=True)
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
-        if company is None:
-            raise CompanyNotFoundError()
-
-        invitation = (
-            await db.execute(
-                select(CompanyInvitation)
-                .where(CompanyInvitation.id == initial.id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
-        if invitation is None:
-            raise CompanyNotFoundError("Приглашение не найдено или недействительно")
-
-        now = utc_now()
-        if invitation.used_at is not None:
-            raise CompanyError("Приглашение уже использовано", status_code=400)
-        if invitation.revoked_at is not None:
-            raise CompanyError("Приглашение отозвано", status_code=400)
-        if invitation.expires_at <= now:
-            raise CompanyError("Срок действия приглашения истёк", status_code=400)
-
+        company, invitation, now = await _lock_invitation_for_acceptance(db, raw_token)
         existing = (
             await db.execute(
                 select(CompanyMember).where(
@@ -1267,51 +1419,7 @@ async def accept_invitation(
         if existing is not None:
             raise CompanyError("Вы уже состоите в этой компании", status_code=409)
 
-        try:
-            role, role_permissions = await get_company_role(
-                db,
-                invitation.company_id,
-                invitation.role_id,
-            )
-        except CompanyError as exc:
-            raise CompanyError(
-                "Приглашение больше недействительно",
-                status_code=400,
-            ) from exc
-        if role.system_key == "owner":
-            raise PermissionDeniedError("Нельзя принять приглашение с ролью владельца")
-
-        inviter_member = (
-            await db.execute(
-                select(CompanyMember).where(
-                    CompanyMember.company_id == invitation.company_id,
-                    CompanyMember.user_id == invitation.created_by,
-                )
-            )
-        ).scalar_one_or_none()
-        if inviter_member is None:
-            raise CompanyError(
-                "Приглашение больше недействительно: пригласивший не состоит в компании",
-                status_code=400,
-            )
-        inviter_permissions = (
-            ALL_PERMISSIONS
-            if company.owner_id == invitation.created_by
-            else await load_role_permissions(db, inviter_member.role_id)
-        )
-        if not has_permission(inviter_permissions, Permission.MEMBER_INVITE.value):
-            raise CompanyError(
-                "Приглашение больше недействительно: у пригласившего недостаточно прав",
-                status_code=400,
-            )
-        if company.owner_id != invitation.created_by and not permissions_are_strict_subset(
-            role_permissions, inviter_permissions
-        ):
-            raise CompanyError(
-                "Приглашение больше недействительно: роль недоступна пригласившему",
-                status_code=400,
-            )
-
+        role = await _resolve_invitation_role_and_inviter(db, company, invitation)
         member = CompanyMember(
             company_id=company.id,
             user_id=user.id,
@@ -1332,3 +1440,57 @@ async def accept_invitation(
         await db.rollback()
         raise
     return member
+
+
+async def register_user_with_invitation(
+    db: AsyncSession,
+    *,
+    email: str,
+    password: str,
+    display_name: str | None,
+    raw_token: str,
+) -> tuple[User, CompanyMember]:
+    normalized_email = normalize_email(email)
+    existing_user_id = await db.scalar(select(User.id).where(User.email == normalized_email))
+    await db.rollback()
+    if existing_user_id is not None:
+        raise EmailAlreadyRegisteredError
+    password_hash = await asyncio.to_thread(hash_password, password)
+    try:
+        company, invitation, now = await _lock_invitation_for_acceptance(db, raw_token)
+        role = await _resolve_invitation_role_and_inviter(db, company, invitation)
+        user = User(
+            email=normalized_email,
+            password_hash=password_hash,
+            display_name=display_name,
+        )
+        db.add(user)
+        await db.flush()
+        member = CompanyMember(
+            company_id=company.id,
+            user_id=user.id,
+            role_id=role.id,
+            joined_at=now,
+        )
+        db.add(member)
+        invitation.used_at = now
+        invitation.accepted_by = user.id
+        await db.commit()
+    except EmailAlreadyRegisteredError:
+        await db.rollback()
+        raise
+    except CompanyError:
+        await db.rollback()
+        raise
+    except IntegrityError as exc:
+        await db.rollback()
+        if is_email_unique_violation(exc):
+            raise EmailAlreadyRegisteredError from exc
+        raise CompanyError(
+            "Не удалось завершить регистрацию по приглашению. Попробуйте ещё раз.",
+            status_code=409,
+        ) from exc
+    except Exception:
+        await db.rollback()
+        raise
+    return user, member

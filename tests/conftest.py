@@ -71,6 +71,12 @@ def project_database(
     monkeypatch.setenv("SESSION_TTL_SECONDS", "604800")
     monkeypatch.setenv("LOGIN_RATE_LIMIT_MAX_ATTEMPTS", "20")
     monkeypatch.setenv("LOGIN_RATE_LIMIT_WINDOW_SECONDS", "900")
+    monkeypatch.setenv("LOGIN_IP_RATE_LIMIT_ATTEMPTS", "1000")
+    monkeypatch.setenv("LOGIN_IP_RATE_LIMIT_WINDOW_SECONDS", "900")
+    monkeypatch.setenv("REGISTER_RATE_LIMIT_ATTEMPTS", "1000")
+    monkeypatch.setenv("REGISTER_RATE_LIMIT_WINDOW_SECONDS", "1800")
+    monkeypatch.setenv("INVITATION_RATE_LIMIT_ATTEMPTS", "1000")
+    monkeypatch.setenv("INVITATION_RATE_LIMIT_WINDOW_SECONDS", "600")
     run_async(reset_test_database_schema(test_database_url))
     command.upgrade(Config(str(ALEMBIC_INI)), "head")
     return test_database_url
@@ -79,13 +85,26 @@ def project_database(
 @pytest.fixture(autouse=True)
 def _cleanup_global_state() -> Iterator[None]:
     from app.db.session import dispose_engine
-    from app.modules.auth.service import login_rate_limiter
+    from app.modules.auth.service import (
+        login_ip_rate_limiter,
+        login_rate_limiter,
+        registration_rate_limiter,
+    )
+    from app.modules.companies.service import invitation_rate_limiter
 
-    login_rate_limiter.reset_all()
+    limiters = (
+        login_rate_limiter,
+        login_ip_rate_limiter,
+        registration_rate_limiter,
+        invitation_rate_limiter,
+    )
+    for limiter in limiters:
+        limiter.reset_all()
     try:
         yield
     finally:
-        login_rate_limiter.reset_all()
+        for limiter in limiters:
+            limiter.reset_all()
         try:
             asyncio.get_running_loop()
         except RuntimeError:

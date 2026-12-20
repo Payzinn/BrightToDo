@@ -6,6 +6,7 @@ from sqlalchemy import and_, case, delete, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_max_active_tasks_per_board
 from app.modules.boards.models import Board, BoardColumn
 from app.modules.companies.exceptions import (
     CompanyError,
@@ -407,6 +408,22 @@ async def create_task(
             if not fresh_access.can(Permission.TASK_ASSIGN.value):
                 raise PermissionDeniedError("Для назначения исполнителя нужно право task.assign")
         _ensure_project_writable(project)
+        active_tasks = int(
+            await db.scalar(
+                select(func.count())
+                .select_from(Task)
+                .where(Task.board_id == board.id, Task.archived_at.is_(None))
+            )
+            or 0
+        )
+        max_active_tasks = get_max_active_tasks_per_board()
+        if active_tasks >= max_active_tasks:
+            raise CompanyError(
+                f"На доске уже {max_active_tasks} активных задач — это максимальное количество. "
+                "Архивируйте или удалите существующие задачи, чтобы добавить новую.",
+                status_code=409,
+                details={"code": "task_quota_exceeded"},
+            )
         if data.column_id is not None:
             column = await _get_column(db, data.column_id, board.id)
             if column is None:
@@ -648,6 +665,22 @@ async def restore_task(
     _check_task_version(task, board, data.expected_task_version)
     if task.archived_at is None:
         raise CompanyError("Задача не находится в архиве", status_code=409)
+    active_tasks = int(
+        await db.scalar(
+            select(func.count())
+            .select_from(Task)
+            .where(Task.board_id == board.id, Task.archived_at.is_(None))
+        )
+        or 0
+    )
+    max_active_tasks = get_max_active_tasks_per_board()
+    if active_tasks >= max_active_tasks:
+        raise CompanyError(
+            f"Нельзя восстановить задачу: на доске уже {max_active_tasks} активных задач. "
+            "Архивируйте или удалите другие задачи.",
+            status_code=409,
+            details={"code": "task_quota_exceeded"},
+        )
     column = await _get_column(db, task.column_id, board.id)
     if column is None:
         raise CompanyNotFoundError("Колонка не найдена")
