@@ -11,6 +11,7 @@ from sqlalchemy import text
 
 from app.core.config import APP_DEBUG, APP_NAME, validate_runtime_config
 from app.core.logging import install_invitation_token_logging_filter
+from app.core.request_limits import RequestBodyLimitMiddleware
 from app.core.templating import templates
 from app.db.session import dispose_engine, get_session_factory
 from app.modules.auth.dependencies import OptionalCurrentUser
@@ -45,6 +46,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title=APP_NAME, debug=APP_DEBUG, lifespan=lifespan)
+app.add_middleware(RequestBodyLimitMiddleware)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 app.include_router(auth_router)
 app.include_router(companies_router)
