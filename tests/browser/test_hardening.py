@@ -209,7 +209,9 @@ def test_invite_only_closed_registration_page_shows_clear_message(
     try:
         with _page_with_error_check(browser) as page:
             page.goto(f"{server.base_url}/register", wait_until="networkidle")
+            assert "Регистрация по приглашению" in page.content()
             assert "Регистрация новых пользователей сейчас закрыта" in page.content()
+            assert "откройте ссылку из приглашения" in page.content()
             assert page.locator('form[action="/register"]').count() == 0
             assert page.locator('a[href="/login"]').first.is_visible()
             assert "REGISTRATION_MODE" not in page.content()

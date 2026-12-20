@@ -695,6 +695,8 @@ def test_role_change_access_revocation_and_logout_in_other_tab(
         support.open_project(manager_page, workspace, workspace.manager_email)
         second_tab = manager_context.new_page()
         support.open_project(second_tab, workspace)
+        second_tab.locator("[data-user-menu-trigger]").click()
+        second_tab.locator(".sidebar-logout").wait_for(state="visible")
         second_tab.locator(".sidebar-logout").click()
         second_tab.wait_for_url("**/login")
         manager_page.wait_for_url("**/login", timeout=8000)
