@@ -1,201 +1,340 @@
-# Развёртывание BrightToDo на Linux VPS
+# Развёртывание и обслуживание BrightToDo на Linux VPS
 
-Инструкция описывает production-запуск BrightToDo через Docker Compose: PostgreSQL, автоматические миграции Alembic, приложение Uvicorn и reverse proxy Caddy с HTTPS и WebSocket. Конфигурация рассчитана на один сервер и один worker приложения: ограничитель попыток входа хранится в памяти процесса.
+Инструкция описывает подготовку и эксплуатацию production-развёртывания BrightToDo через Docker Compose: PostgreSQL 17, одноразовые миграции Alembic, приложение Uvicorn с одним worker и reverse proxy Caddy с HTTPS/WSS. Docker-образ приложения собирается из `Dockerfile` на Python 3.13 slim, запускается от непривилегированного пользователя UID 10001 и не содержит Playwright, браузеров и компиляторов. Публичный доступ открыт только через Caddy; порты `5432` и `8000` не публикуются, PostgreSQL находится во внутренней сети `backend`.
+
+> E07-C1 готовит скрипты, systemd-юниты, документацию и проверяет сценарии на изолированном Linux-стенде в CI. Фактическое подключение к реальному VPS, изменение DNS, установка сертификата Let's Encrypt и включение systemd timer выполняются отдельно в E07-C2 или владельцем сервера. Скрипты не меняют SSH, firewall, системных пользователей, DNS и не запускают производственные команды на текущей машине.
 
 ## 1. Требования к серверу
 
-- Linux VPS (рекомендуется Ubuntu 24.04 LTS, x86_64 или arm64);
-- Docker Engine с плагином Docker Compose v2 (`docker compose version`);
-- не менее 2 ГБ оперативной памяти и 2 ГБ свободного диска для образов, PostgreSQL и резервных копий (для небольшой команды достаточно 2 vCPU / 2–4 ГБ RAM; Argon2id и PostgreSQL требуют запаса памяти);
-- открытые входящие порты `80/tcp`, `443/tcp` и `443/udp` (HTTP/3) в firewall/security group VPS;
-- домен, A/AAAA-запись которого указывает на IP сервера (для автоматического получения сертификата Let's Encrypt по HTTP-01);
-- Git для получения исходного кода и место для хранения резервных копий вне основного диска VPS.
+- Ubuntu Server 24.04 LTS, архитектура `x86_64`;
+- 2 vCPU, 4 ГБ RAM, 40–50 ГБ SSD/NVMe (для 2 vCPU / 4 ГБ запас памяти нужен PostgreSQL и Argon2id);
+- выделенный IPv4 и собственный домен, A/AAAA-запись которого указывает на сервер;
+- открытые входящие порты `80/tcp`, `443/tcp`, `443/udp` (HTTP/3); SSH-порт может отличаться от 22 и должен быть разрешён отдельно;
+- Docker Engine и плагин Docker Compose v2 (`docker compose version`);
+- Git, `python3`, `curl`, `flock`, `ss`, `stat`, `df`, `awk`, `sed`, `grep`, `find` (проверяются `preflight.sh`; PostgreSQL-клиент на хост не обязателен — используется образ `postgres:17.12-alpine`);
+- отдельное место для внешних резервных копий вне основного диска VPS.
 
-Скрипты этого репозитория не изменяют firewall и не настраивают DNS.
+`preflight.sh` по умолчанию требует не менее 1024 МиБ свободного места для первоначального запуска (2048 МиБ для обновления, 512 МиБ для отката), 512 МиБ доступной памяти, архитектуру `x86_64` и отсутствие конфликтов Docker-подсетей `172.30.0.0/24` и `172.31.0.0/24`. Пороги можно явно изменить переменной `BRIGHTTODO_MIN_FREE_MB` / `BRIGHTTODO_MIN_MEMORY_MB` только осознанно.
 
-## 2. Необходимые зависимости
+## 2. Подготовка Ubuntu, пользователь обслуживания и каталоги
 
-- `docker` и `docker compose` (Compose v2);
-- `git`;
-- `python3` или `openssl` для генерации случайных секретов;
-- для резервного копирования и восстановления используется образ `postgres:17.12-alpine` (в нём есть `pg_dump`, `pg_restore`, `psql`); устанавливать PostgreSQL-клиент на хост не обязательно.
-- Для запуска скриптов backup/restore на хосте без контейнера понадобятся PostgreSQL-клиент версии 17 и `bash`/`sh`, но в инструкции ниже используется запуск через временный контейнер.
-
-## 3. Получение исходного кода
+Обновите систему и установите базовые пакеты:
 
 ```bash
-git clone https://github.com/Payzinn/BrightToDo.git brighttodo
-cd brighttodo
-git checkout <одобренный_коммит_или_тег>
+sudo apt-get update
+sudo apt-get upgrade -y
+sudo apt-get install -y ca-certificates curl git python3 util-linux iproute2 docker.io docker-compose-v2
+sudo systemctl enable --now docker
+docker --version
+docker compose version
 ```
 
-Для production публикуется ветка/коммит после успешных проверок CI; не используйте незакоммиченные изменения и не храните секреты в репозитории.
+Если в вашей конфигурации используется официальный Docker Engine из репозитория Docker, допустим и он; важны Docker Engine и Compose v2. Не устанавливайте дополнительные брокеры, панели и системы деплоя.
 
-## 4. Настройка окружения
-
-Скопируйте пример и ограничьте права на файл:
+Создайте отдельного пользователя обслуживания `brighttodo` и каталоги по схеме `/opt/brighttodo/`:
 
 ```bash
-cp .env.production.example .env.production
-chmod 600 .env.production
+sudo useradd --create-home --shell /bin/bash brighttodo
+sudo usermod -aG docker brighttodo
+sudo install -d -m 700 -o brighttodo -g brighttodo \
+  /opt/brighttodo /opt/brighttodo/config /opt/brighttodo/backups /opt/brighttodo/state
 ```
 
-Заполните обязательные значения:
+Доступ к Docker daemon даёт высокие привилегии (фактически уровень root на сервере). Не добавляйте в группу `docker` посторонних пользователей; ограничьте SSH-доступ и защитите аккаунт `brighttodo`. Скрипты не требуют запуска от root: их запускает пользователь обслуживания (или администратор из группы `docker`), а root нужен только для установки systemd-юнитов и системных настроек в E07-C2.
 
-- `DOMAIN` — реальный домен, например `tasks.example.com`;
-- `ACME_EMAIL` — рабочий email для уведомлений Let's Encrypt;
-- `POSTGRES_DB`, `POSTGRES_USER` — имена базы и пользователя;
-- `POSTGRES_PASSWORD` — длинный случайный URL-безопасный пароль (например, `python3 -c "import secrets; print(secrets.token_hex(24))"`). Пароль подставляется в `DATABASE_URL` внутри `compose.prod.yaml`, поэтому спецсимволы `@`, `:`, `/`, `#` в пароле нежелательны без URL-кодирования;
-- `CSRF_SECRET` — не менее 32 байт случайных данных (`python3 -c "import secrets; print(secrets.token_hex(32))"`). В production отсутствие секрета приводит к ошибке запуска;
-- `ALLOWED_ORIGINS` — явный публичный origin(ы) через запятую, например `https://tasks.example.com`;
-- `FORWARDED_ALLOW_IPS` — оставьте `172.30.0.10`: это фиксированный адрес Caddy в сети `proxy`, только ему Uvicorn доверяет `X-Forwarded-*`;
-- при необходимости измените `SESSION_TTL_SECONDS`, `REALTIME_REVALIDATE_SECONDS`, параметры `LOGIN_RATE_LIMIT_*`, `LOG_MAX_SIZE`, `LOG_MAX_FILE`.
+Размещение на сервере:
 
-Не коммитьте `.env.production` в Git. `compose.prod.yaml` намеренно падает с понятной ошибкой, если не заданы `POSTGRES_PASSWORD`, `CSRF_SECRET`, `ALLOWED_ORIGINS`, `DOMAIN` или `ACME_EMAIL`.
+```text
+/opt/brighttodo/
+  app/       — Git-репозиторий приложения (чистый коммит)
+  config/    — .env.production (права 600, не в Git)
+  backups/   — локальные резервные копии (права 700)
+  state/     — deployment.state и lock-файлы (права 700)
+```
 
-Production-значения `APP_ENV=production`, `APP_DEBUG=false` и `SESSION_COOKIE_SECURE=true` принудительно задаются в `compose.prod.yaml`; не ослабляйте их.
+Каталог `config` должен иметь права `700`, `.env.production` — `600`, `backups` и `state` — `700`. Не используйте `chmod 777`. Секреты, резервные копии, сертификаты, состояние deployment и временные файлы не добавляйте в Git.
 
-## 5. Настройка домена и HTTPS
+Имя Compose-проекта сохраняется в `BRIGHTTODO_COMPOSE_PROJECT` и в `state/deployment.state` (по умолчанию `brighttodo-prod`). Скрипты всегда передают `-p`, `--project-directory`, `-f` и `--env-file` явно, поэтому запуск из другого каталога не создаёт новую пустую PostgreSQL. Не меняйте имя проекта и не удаляйте state при существующих volumes; volumes называются `<проект>_postgres_data`, `<проект>_caddy_data`, `<проект>_caddy_config`.
 
-1. Направьте A-запись (и AAAA, если используется IPv6) домена `DOMAIN` на IP VPS.
-2. Убедитесь, что порты 80 и 443 доступны из интернета.
-3. Caddy в `deploy/Caddyfile` автоматически получит и обновит сертификат Let's Encrypt, выполнит HTTP→HTTPS редирект, проксирует HTTP и WebSocket (`wss://`), сжимает ответы `zstd`/`gzip`, отдаёт security-заголовки (`Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, `Permissions-Policy`) и не добавляет строгий CSP.
-4. Сертификаты и ключи Caddy хранятся в именованном volume `caddy_data` (и `caddy_config`). Не публикуйте их содержимое.
-5. Access-логи Caddy намеренно не включены: URL приглашений содержат одноразовые токены. Логи приложения (Uvicorn) пишутся в stdout/stderr с фильтром, скрывающим токены приглашений.
+## 3. Безопасность VPS
 
-## 6. Запуск Docker Compose
+Действия этого раздела выполняются владельцем сервера отдельно (в E07-C2); в репозитории нет скрипта, который безусловно меняет SSH, firewall или системных пользователей.
 
-Используйте отдельное имя Compose-проекта, например `brighttodo-prod`:
+1. **SSH-ключи.** Сгенерируйте ключ на рабочей машине, установите публичный ключ в `~/.ssh/authorized_keys` администратора и `brighttodo`. Проверьте вход по ключу в отдельной новой сессии, и только после этого при необходимости отключайте парольный вход (`PasswordAuthentication no`) и меняйте порт. Не отключайте пароль слепо до подтверждения рабочего ключевого входа. SSH-порт может быть не 22 — учитывайте его в правилах firewall/security group.
+2. **Обновления.** Регулярно устанавливайте обновления Ubuntu и Docker (`sudo apt-get update && sudo apt-get upgrade`), включите unattended-upgrades при необходимости.
+3. **Firewall.** Публикуйте только SSH-порт, `80/tcp`, `443/tcp` и `443/udp`. Docker публикует порты через свои правила iptables и может обходить UFW, поэтому используйте firewall провайдера/security group или отдельную цепочку `DOCKER-USER`; проверьте `ss -ltn` и `docker ps` и убедитесь, что `5432` и `8000` не слушают внешние адреса. Не публикуйте PostgreSQL и Uvicorn напрямую.
+4. **Секреты.** `.env.production` хранится только на сервере с правами `600`, каталог `config` — `700`. Не пересылайте env-файл в чаты, задачи и Git; не выводите `DATABASE_URL`, `POSTGRES_PASSWORD`, `CSRF_SECRET`, cookie и токены. Резервные копии содержат данные пользователей — защищайте их и шифруйте внешние копии.
+5. **Production-значения.** `APP_ENV=production`, `APP_DEBUG=false`, `SESSION_COOKIE_SECURE=true`, `ALLOWED_ORIGINS=https://<домен>`, `FORWARDED_ALLOW_IPS=172.30.0.10` (фиксированный адрес Caddy в сети `proxy`), `CSRF_SECRET` не короче 32 символов, `POSTGRES_PASSWORD` — URL-безопасный. Не задавайте `FORWARDED_ALLOW_IPS=*` и не ослабляйте проверки ради отладки.
+6. **DNS и HTTPS.** A/AAAA-запись домена должна указывать на VPS до запуска Caddy; Caddy автоматически получает сертификат Let's Encrypt по HTTP-01 и выполняет HTTP→HTTPS редирект. Access-логи Caddy не включены, чтобы не сохранять одноразовые токены приглашений; логи приложения редактируют токены. Не публикуйте содержимое `caddy_data` и сертификатов.
+
+Проверка HTTPS/WSS после первоначального запуска:
 
 ```bash
-docker compose --env-file .env.production -f compose.prod.yaml -p brighttodo-prod config --quiet
-docker compose --env-file .env.production -f compose.prod.yaml -p brighttodo-prod up -d --build
+curl -fsS "https://tasks.example.org/health"
+curl -fsS "https://tasks.example.org/ready"
 ```
 
-Сервисы:
+В браузере откройте проект под двумя пользователями: изменение задачи в одном окне должно прийти во второе без перезагрузки, а в DevTools → Network → WS — прийти кадр `board.changed` по `wss://`.
 
-- `postgres` — PostgreSQL 17.12 с volume `postgres_data`; порт 5432 не публикуется на хосте;
-- `migrate` — одноразовый запуск `python -m alembic upgrade head` тем же образом приложения; при ошибке приложение не стартует;
-- `app` — Uvicorn на внутреннем порту 8000, один worker, без `--reload`, от пользователя UID 10001; healthcheck проверяет `/ready`;
-- `caddy` — публикует только 80/443 и проксирует запросы к `app:8000`.
-
-После первого запуска миграции применяются автоматически; отдельный ручной запуск миграций не требуется (при необходимости: `docker compose ... run --rm migrate`).
-
-## 7. Проверка состояния контейнеров
+## 4. Получение исходного кода
 
 ```bash
-docker compose --env-file .env.production -f compose.prod.yaml -p brighttodo-prod ps
+sudo -iu brighttodo
+cd /opt/brighttodo
+git clone https://github.com/Payzinn/BrightToDo.git app
+cd app
+git checkout <полный-одобренный-SHA>
 ```
 
-Ожидается: `postgres` — `healthy`, `migrate` — `exited (0)`, `app` — `healthy`, `caddy` — `running`. Проверка с хоста:
+Для production используйте только чистый коммит после успешных CI/приёмки. Рабочее дерево должно быть чистым; незакоммиченные файлы и локальные правки недопустимы. Обновление до нового коммита выполняйте через `update.sh`, а не ручным merge/pull.
+
+## 5. Production-конфигурация и генерация секретов
+
+Шаблон всех переменных — `.env.production.example`. Создайте конфигурацию безопасной командой (она генерирует `POSTGRES_PASSWORD` через `secrets.token_hex(24)` и `CSRF_SECRET` через `secrets.token_hex(32)`, создаёт файл с правами `600` и не печатает значения секретов):
 
 ```bash
-curl -fsS https://tasks.example.com/health
-curl -fsS https://tasks.example.com/ready
+cd /opt/brighttodo/app
+./scripts/deploy/init-config.sh \
+  --domain tasks.example.org \
+  --email admin@example.org
 ```
 
-- `/health` — жизнеспособность процесса, всегда `200 {"status":"ok"}`;
-- `/ready` — готовность приложения и доступность PostgreSQL (`SELECT 1`), `200 {"status":"ready"}` или `503 {"status":"unavailable"}` без утечки деталей подключения.
+По умолчанию файл создаётся в `/opt/brighttodo/config/.env.production`. Повторный запуск `init-config.sh` при существующем файле не изменяет его и не перезаписывает секреты. Путь можно явно задать переменными `BRIGHTTODO_CONFIG_DIR` / `BRIGHTTODO_ENV_FILE` (используется в тестовых окружениях).
 
-## 8. Логи
+Обязательные переменные и правила:
+
+| Переменная | Назначение и требования |
+|---|---|
+| `DOMAIN` | Реальный домен без схемы/пути; A/AAAA указывает на VPS |
+| `ACME_EMAIL` | Рабочий email для Let's Encrypt |
+| `APP_ENV` | Строго `production` |
+| `APP_DEBUG` | Строго `false` |
+| `SESSION_COOKIE_SECURE` | Строго `true` |
+| `POSTGRES_DB`, `POSTGRES_USER` | Латиница, цифры, подчёркивание; не системная БД |
+| `POSTGRES_PASSWORD` | URL-безопасные символы `A-Z a-z 0-9 . _ ~ -`, длина от 16; спецсимволы `@ : / # ? % & +` отклоняются preflight, чтобы не сломать `DATABASE_URL`; compose строит URL внутри сети `backend` |
+| `CSRF_SECRET` | Не короче 32 символов, без пробелов; обязателен в production |
+| `ALLOWED_ORIGINS` | HTTPS-origin(ы) через запятую; должен содержать `https://<DOMAIN>` |
+| `FORWARDED_ALLOW_IPS` | `172.30.0.10` — адрес Caddy; `*` запрещён |
+| `BACKUP_RETENTION_DAYS` | Срок хранения локальных копий, в production-примере `14`; `0` отключает автоматическую очистку |
+| `BRIGHTTODO_BACKUP_DIR` | Каталог локальных копий на хосте, по умолчанию `/opt/brighttodo/backups` |
+| `BRIGHTTODO_STATE_DIR` | Каталог состояния deployment, по умолчанию `/opt/brighttodo/state` |
+| `BRIGHTTODO_COMPOSE_PROJECT` | Стабильное имя Compose-проекта (определяет volumes) |
+| `APP_IMAGE` | Базовый тег образа; update/deploy используют отдельные неизменяемые теги `brighttodo-app:<SHA>` |
+| `LOG_MAX_SIZE`, `LOG_MAX_FILE` | Ротация Docker json-file логов всех сервисов |
+
+Env-файл читается Docker Compose и скриптами как данные: произвольный shell-код из него не выполняется, `eval` не используется. Не добавляйте кавычки и команды оболочки в значения. Пароль со специальными символами не используйте — перегенерируйте конфигурацию через `init-config.sh` или замените пароль URL-безопасным значением (и пересоздайте окружение/пароль PostgreSQL осознанно; после первого запуска смена пароля в env без смены пароля в БД приведёт к ошибке подключения).
+
+## 6. Предварительная проверка сервера
+
+Перед запуском, обновлением и откатом выполняется `preflight.sh` (его также автоматически вызывают `deploy.sh`, `update.sh`, `rollback.sh`):
 
 ```bash
-docker compose --env-file .env.production -f compose.prod.yaml -p brighttodo-prod logs -f app caddy postgres
+./scripts/deploy/preflight.sh --mode initial
+./scripts/deploy/preflight.sh --mode update
+./scripts/deploy/preflight.sh --mode rollback
 ```
 
-Docker-логи ограничены ротацией `LOG_MAX_SIZE` (по умолчанию `10m`) и `LOG_MAX_FILE` (по умолчанию `3`) для всех сервисов. Приложение пишет в stdout/stderr; в логах не должно быть паролей, cookie и URL приглашений (токены приглашений редактируются фильтром приложения). Не включайте отладочные режимы и не логируйте переменные окружения.
+Проверки:
 
-## 9. Обновление приложения
+- наличие Docker, доступность daemon, Docker Compose v2 и совместимость production-конфигурации (`config --quiet` без вывода секретов);
+- обязательные утилиты, архитектура `x86_64`, свободное место, доступная память;
+- наличие production env-файла, права `600`, обязательные переменные и безопасные значения;
+- наличие и права каталогов `config`, `backups`, `state`;
+- конфликты Docker-подсетей с `172.30.0.0/24` и `172.31.0.0/24` (чужие сети не изменяются);
+- занятость портов `80/tcp`, `443/tcp`, `443/udp`: при обновлении/откате порты собственного работающего Caddy конфликтом не считаются; чужие процессы и контейнеры не останавливаются;
+- существующее состояние BrightToDo: при отсутствии state и наличии контейнеров/volumes проекта первоначальный запуск отказывается, чтобы не создать новую пустую PostgreSQL; при обновлении проверяются PostgreSQL, health приложения, `/health` и `/ready`; при откате — предыдущий SHA/образ и PostgreSQL;
+- при ошибке выводится причина и безопасное действие без значений секретов и без полного `docker compose config`.
 
-Безопасный порядок:
+## 7. Первоначальный запуск
 
-1. Сделайте резервную копию базы (см. раздел 10) и проверьте свободное место.
-2. Зафиксируйте предыдущий образ для возможного отката: `docker tag <APP_IMAGE> brighttodo-rollback:previous`.
-3. Получите одобренный коммит: `git fetch origin && git checkout <новый_коммит>`.
-4. Соберите образ и поднимите сервисы: `docker compose --env-file .env.production -f compose.prod.yaml -p brighttodo-prod up -d --build`.
-5. Проверьте `ps`, `logs migrate`, `/health`, `/ready`, HTTPS/WSS и основные действия в браузере.
-6. `migrate` применяет новые миграции один раз перед запуском `app`; не запускайте миграции отдельно внутри `app`.
-
-## 10. Резервное копирование
-
-Скрипт `scripts/backup/backup.sh` создаёт custom-дамп `pg_dump` с именем `brighttodo_backup_<UTC-время>.dump`, проверяет формат через `pg_restore --list`, выставляет файлу права `600`, не перезаписывает существующие файлы и не принимает пароль в аргументах команд. Каталог задаётся `BACKUP_DIR`, срок хранения — `BACKUP_RETENTION_DAYS` (по умолчанию `0` — автоматическое удаление отключено; при значении больше нуля удаляются только старые файлы `*.dump` этого скрипта в каталоге резервных копий).
-
-Пример запуска из временного контейнера в сети backend (каталог на хосте должен быть доступен пользователю, от которого запускается контейнер):
+Из чистого рабочего дерева под пользователем обслуживания:
 
 ```bash
-export BACKUP_DIR=/srv/brighttodo/backups
-mkdir -p "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
-# Подставьте проект и файл окружения:
-PROJECT=brighttodo-prod
-ENV_FILE=.env.production
-docker run --rm --user "$(id -u):$(id -g)" --network "${PROJECT}_backend" \
-  --env-file "$ENV_FILE" \
-  -e POSTGRES_HOST=postgres -e POSTGRES_PORT=5432 \
-  -e BACKUP_DIR=/backups -e BACKUP_RETENTION_DAYS=14 \
-  -v "$PWD/scripts/backup:/scripts:ro" -v "$BACKUP_DIR:/backups" \
-  --entrypoint sh postgres:17.12-alpine /scripts/backup.sh
+cd /opt/brighttodo/app
+./scripts/deploy/deploy.sh
 ```
 
-Резервные копии необходимо регулярно копировать за пределы VPS (в другое хранилище или на другую машину): локальный диск не защищает от потери сервера. Платные внешние хранилища в проекте не подключаются.
+Порядок действий `deploy.sh`:
 
-## 11. Восстановление
+1. `preflight.sh --mode initial`, проверка чистой версии и сборка образа с тегом `brighttodo-app:<HEAD-SHA>`;
+2. запуск только PostgreSQL и ожидание `healthy`;
+3. запуск сервиса `migrate` (`alembic upgrade head`) и проверка успешного завершения; при ошибке миграции приложение не запускается;
+4. запуск `app` и ожидание healthcheck `/ready`;
+5. запуск `caddy` и ожидание доступности;
+6. проверка `/health` и `/ready` через HTTPS (при локальном тестовом CA через `BRIGHTTODO_CA_FILE`);
+7. атомарная запись `state/deployment.state` с установленным SHA, образом, ревизией Alembic, временем и результатом.
 
-Скрипт `scripts/backup/restore.sh <файл-дампа> <целевая-база>`:
+Повторный запуск `deploy.sh` для уже установленного SHA безопасен: он проверяет/поднимает существующий stack, использует прежние volume и секреты, не пересоздаёт PostgreSQL и не запускает очистку данных. Для другого коммита используйте `update.sh`. Скрипт никогда не удаляет production volumes, не запускает тестовый seed, не использует тестовую БД и не перегенерирует секреты.
 
-- требует явного указания файла и имени целевой базы;
-- проверяет существование, непустоту и формат custom-дампа;
-- отказывается восстанавливать поверх базы `POSTGRES_DB` (production) и системных баз;
-- создаёт отдельную базу, если её нет, либо разрешает только пустую существующую базу;
-- при ошибке `pg_restore` удаляет созданную им базу;
-- не использует пароль в аргументах команд.
+После запуска проверьте состояние (см. следующий раздел) и при первом развёртывании убедитесь, что домен указывает на сервер, порты 80/443 доступны, а Caddy получил сертификат. Ожидание публичного `/ready` может занять время при первичном выпуске сертификата.
 
-Пример восстановления в отдельную базу `brighttodo_restore`:
+## 8. Проверка состояния и WebSocket
 
 ```bash
-docker run --rm --user "$(id -u):$(id -g)" --network "${PROJECT}_backend" \
-  --env-file "$ENV_FILE" \
-  -e POSTGRES_HOST=postgres -e POSTGRES_PORT=5432 -e RESTORE_MAINTENANCE_DB=postgres \
-  -v "$PWD/scripts/backup:/scripts:ro" -v "$BACKUP_DIR:/backups:ro" \
-  --entrypoint sh postgres:17.12-alpine \
-  /scripts/restore.sh "/backups/<имя_файла>.dump" brighttodo_restore
+./scripts/deploy/status.sh
 ```
 
-Проверьте восстановленную базу (ревизию `alembic_version`, количество строк, открытие доски) и только после проверки принимайте решение о переключении. Destructive restore поверх действующей production-базы не предусмотрен и не выполняйте его вручную. Для проверки используйте отдельную пустую базу.
+Команда только читает сведения и не изменяет приложение. Она показывает установленный и предыдущий SHA, образы, состояние контейнеров, PostgreSQL, ревизию Alembic, HTTP-коды `/health` и `/ready`, доступность HTTPS, свободное место и память, последнюю успешную резервную копию и состояние `brighttodo-backup.timer`. При отсутствии systemd (тестовое окружение) выводится понятное сообщение, а не исключение. Команда не выводит `DATABASE_URL`, пароли, `CSRF_SECRET`, содержимое env, cookie, токены и данные БД.
 
-## 12. Безопасный порядок отката версии
+WebSocket проверяется через `wss://<домен>/api/v1/projects/{id}/board/ws`: откройте проект в двух браузерах/окнах под разными пользователями, измените задачу — второй клиент должен получить `board.changed` и обновить карточку без перезагрузки. Посторонний Origin должен отклоняться с HTTP 403; cookie остаются `HttpOnly`, `Secure`, `SameSite=Lax`. После перезапуска приложения клиент переподключается, получает `sync.required` и сверяет доску; PostgreSQL listener переподключается с backoff.
 
-1. Не откатывайте базу разрушительно «на месте». Сначала сохраните текущую резервную копию.
-2. Если новая версия приложения не прошла проверку, верните предыдущий одобренный коммит и пересоберите образ (`up -d --build`); миграции назад автоматически не откатываются.
-3. Если новая миграция несовместима со старой версией приложения, восстановите последнюю резервную копию в отдельную базу, проверьте её и переключите `DATABASE_URL`/сервис на проверенную базу по согласованному плану; не запускайте `alembic downgrade` на рабочей базе без отдельного подтверждения.
-4. После отката проверьте `/health`, `/ready`, HTTPS, WebSocket и логи.
+## 9. Автоматическое резервное копирование и systemd
 
-## 13. Проверка WebSocket и поведения при сбоях
+Используется существующий `scripts/backup/backup.sh` (custom-дамп `pg_dump`, `--no-owner`, проверка `pg_restore --list`, права `600`, запрет перезаписи, очистка только старых файлов BrightToDo после успешной проверки) через host-обёртку `scripts/deploy/backup.sh`.
 
-- Клиент автоматически использует `wss://` на HTTPS-страницах; WebSocket проходит через Caddy (`/api/v1/projects/{project_id}/board/ws`).
-- Caddy передаёт `Host` и `X-Forwarded-Proto`; Uvicorn доверяет этим заголовкам только от адреса Caddy `172.30.0.10` (`FORWARDED_ALLOW_IPS`). Не задавайте `*` и не доверяйте заголовкам от произвольных источников.
-- `ALLOWED_ORIGINS` должен содержать публичный HTTPS-origin; посторонние Origin отклоняются. Cookie остаются `HttpOnly`, `Secure`, `SameSite=Lax`; CSRF-защита HTTP-мутаций сохраняется.
-- После перезапуска `app` клиент переподключается и сверяет состояние через `GET /api/v1/projects/{id}/board`; PostgreSQL listener также переподключается с backoff и рассылает `sync.required` (`listener_reconnected`).
-- При временной недоступности PostgreSQL `/health` отвечает 200, `/ready` — 503, приложение не теряет соединение с Caddy; после восстановления базы `/ready` снова 200, listener восстанавливается, клиенты получают сигнал сверки и применяют актуальное состояние (в E06 предусмотрен fallback-таймер 30 с при недоступном WebSocket).
-- Проверка в браузере: откройте проект в двух окнах под разными пользователями, измените задачу в одном — второй должен получить обновление без перезагрузки; в DevTools → Network → WS должен быть кадр `board.changed`/`sync.required` через `wss://`.
+Подготовлены unit-файлы:
 
-## 14. Ресурсы и логи
+- `deploy/systemd/brighttodo-backup.service` — oneshot-запуск обёртки от пользователя `brighttodo`, таймаут 30 минут, `UMask=0077`, явная политика `BACKUP_RETENTION_DAYS=14`;
+- `deploy/systemd/brighttodo-backup.timer` — ежедневно в `03:00 UTC`, `Persistent=true`.
 
-Жёсткие лимиты памяти в `compose.prod.yaml` не заданы намеренно: Argon2id и PostgreSQL чувствительны к нехватке памяти. При необходимости ограничения можно добавить в локальный override-файл Compose (например, `compose.resources.yaml` с `mem_limit`/`cpus` для `app`, `postgres`, `caddy`) под характеристики VPS, не изменяя базовую конфигурацию. Ротация логов настраивается через `LOG_MAX_SIZE` и `LOG_MAX_FILE`.
-
-Сетевые подсети `172.30.0.0/24` (proxy) и `172.31.0.0/24` (backend) выбраны для изоляции; если на VPS они уже заняты, измените подсети в `compose.prod.yaml` и адрес `FORWARDED_ALLOW_IPS`/`ipv4_address` Caddy согласованно.
-
-## 15. Полезные команды
+Ручная дополнительная копия (можно указать срок хранения явно):
 
 ```bash
-# Статус и health
-docker compose --env-file .env.production -f compose.prod.yaml -p brighttodo-prod ps
-
-# Логи приложения и reverse proxy
-docker compose --env-file .env.production -f compose.prod.yaml -p brighttodo-prod logs -f app caddy
-
-# Перезапуск только приложения
-docker compose --env-file .env.production -f compose.prod.yaml -p brighttodo-prod restart app
-
-# Проверка конфигурации без запуска
-docker compose --env-file .env.production -f compose.prod.yaml -p brighttodo-prod config --quiet
+./scripts/deploy/backup.sh
+./scripts/deploy/backup.sh --retention-days 14
 ```
+
+Обёртка берёт блокировки: не допускает две одновременные копии и не запускается во время обновления/отката; обновление, в свою очередь, не запускается во время плановой копии. При ошибке создания копии старые файлы не удаляются. Очистка удаляет только файлы `${POSTGRES_DB}_backup_*.dump` старше указанного срока и только после успешного создания и проверки новой копии; посторонние файлы и последняя пригодная копия сохраняются. `BACKUP_RETENTION_DAYS=0` отключает автоматическую очистку.
+
+Установка timer на реальном VPS (выполняется в E07-C2; на текущей машине timer не устанавливается):
+
+```bash
+sudo cp /opt/brighttodo/app/deploy/systemd/brighttodo-backup.service /etc/systemd/system/
+sudo cp /opt/brighttodo/app/deploy/systemd/brighttodo-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now brighttodo-backup.timer
+systemctl list-timers brighttodo-backup.timer
+sudo systemctl start brighttodo-backup.service
+journalctl -u brighttodo-backup.service -n 50 --no-pager
+```
+
+Проверка синтаксиса unit-файлов в Linux без включения timer:
+
+```bash
+systemd-analyze verify deploy/systemd/brighttodo-backup.service deploy/systemd/brighttodo-backup.timer
+systemd-analyze calendar '*-*-* 03:00:00 UTC'
+```
+
+Современный systemd также поддерживает `systemctl cat`/`list-timers`; в CI-контейнере без запущенного systemd проверяются сами unit-файлы, календарное выражение и вызываемый скрипт.
+
+## 10. Проверка резервной копии и внешнее хранение
+
+После каждой копии обёртка проверяет существование непустого файла, права `600` и читаемость `pg_restore --list`. Периодически проверяйте восстановление в отдельную БД (см. следующий раздел) и сверяйте количество пользователей, компаний, проектов и задач.
+
+Локальные копии на том же VPS не защищают от полной потери сервера. Организуйте внешнее хранение без подключения платных сервисов в коде:
+
+1. создайте и проверьте локальный дамп (`./scripts/deploy/backup.sh`);
+2. при необходимости зашифруйте файл перед передачей (`gpg --symmetric`, `age` или другой доступный инструмент; ключ/пароль храните отдельно от копии);
+3. перенесите зашифрованный файл в независимое хранилище (другой сервер/машина/съёмный носитель/внешнее хранилище владельца), не размещая ключ рядом с копией;
+4. независимо храните несколько версий и проверяйте восстановление на изолированной БД;
+5. не загружайте дампы в публичные сервисы и не передавайте данные третьим лицам.
+
+В проекте не настроены реальные облачные сервисы; это эксплуатационное требование владельца.
+
+## 11. Восстановление данных в отдельную БД
+
+```bash
+./scripts/deploy/restore.sh <имя-файла.dump> <отдельная_база>
+```
+
+Обёртка использует существующий `scripts/backup/restore.sh`: файл должен находиться в `BRIGHTTODO_BACKUP_DIR`, целевая база — отдельная пустая база с допустимым именем. Восстановление поверх production-базы (`POSTGRES_DB`) и системных баз запрещено; при ошибке созданная пустая база удаляется. После восстановления проверьте `alembic_version`, количество строк и открытие доски в отдельном запущенном экземпляре/тестовом подключении. Не заменяйте рабочую базу автоматически и не выполняйте destructive restore поверх production.
+
+## 12. Обновление приложения
+
+Обновление выполняется до конкретного одобренного полного SHA из `origin/master`:
+
+```bash
+cd /opt/brighttodo/app
+./scripts/deploy/update.sh <полный-40-символьный-SHA>
+```
+
+Порядок действий:
+
+1. берётся штатная блокировка `flock` (`state/deploy.lock`), параллельный deployment/update/rollback отказывается;
+2. `preflight.sh --mode update`: проверка Docker, конфигурации, места, PostgreSQL, текущего здоровья приложения и `/health`/`/ready`;
+3. проверяется чистота рабочего дерева, целевой SHA есть в `origin/master`, обновление является продолжением установленного коммита; понижение версии и расхождение истории отклоняются;
+4. новый образ собирается с отдельным тегом `brighttodo-app:<SHA>`; прежний образ не перезаписывается и остаётся для отката;
+5. определяется необходимость миграции (`alembic heads` нового образа против текущей `alembic_version`); при изменении схемы старая версия приложения останавливается до резервной копии и миграций, чтобы не было записи во время изменения схемы;
+6. создаётся и проверяется резервная копия; при её ошибке обновление отменяется (старая версия восстанавливается, если была остановлена);
+7. выполняется `alembic upgrade head` новым образом и проверяется ревизия БД; при ошибке миграции новая версия не запускается;
+8. запускается новая версия, проверяются healthcheck и публичные `/health`/`/ready`; при ошибке readiness совместимая старая версия возвращается автоматически, а при изменённой схеме приложение останавливается в безопасном состоянии;
+9. только после успеха атомарно обновляется `state/deployment.state`: текущий SHA/образ/ревизия, предыдущий успешный SHA/образ/ревизия, время, результат обновления и имя созданной резервной копии. Секреты и cookie в state не пишутся.
+
+Автоматический `git pull` с merge-коммитами не используется; `update.sh` переключает чистое дерево на целевой коммит. При успехе рабочее дерево остаётся на целевом SHA, а состояние указывает его как установленный. Не удаляйте старые образы и не используйте `latest` как единственный идентификатор версии.
+
+## 13. Откат и несовместимая схема БД
+
+```bash
+./scripts/deploy/rollback.sh
+```
+
+`rollback.sh` сохраняет сведения о текущем и предыдущем SHA, образах, ревизиях схемы, результате и времени. Автоматический `alembic downgrade` и восстановление дампа поверх рабочей БД не выполняются.
+
+- **Схема совместима** (текущая ревизия БД равна сохранённой ревизии предыдущей версии): запускается предыдущий сохранённый образ без изменения схемы, проверяются `/health` и `/ready`, state обновляется атомарно. Пользовательские данные остаются на месте.
+- **Схема изменена или совместимость неизвестна**: скрипт ничего не откатывает и не останавливает текущую рабочую версию, записывает результат `refused_schema` и выводит инструкцию безопасного восстановления:
+  1) `./scripts/deploy/backup.sh` — сохранить текущую БД;
+  2) `./scripts/deploy/restore.sh <файл.dump> <отдельная_база>` — восстановить нужный дамп в отдельную пустую БД;
+  3) проверить восстановленную БД и приложение, не удаляя исходные данные;
+  4) переключение на проверенную БД/версию выполнять по согласованному плану.
+
+Флаг `--confirm-schema-compatible` допускает запуск предыдущего образа без downgrade схемы только при явном подтверждении владельцем обратной совместимости; без подтверждения старый образ не запускается. При неудачном откате скрипт пытается вернуть текущий образ и сообщает результат; state пишется атомарно и не содержит секретов.
+
+## 14. Логи, диагностика и типовые ошибки
+
+Безопасный просмотр логов (без env и секретов; приложение редактирует токены приглашений, access-логи Caddy отключены):
+
+```bash
+cd /opt/brighttodo/app
+ENV_FILE=/opt/brighttodo/config/.env.production
+docker compose --project-directory /opt/brighttodo/app \
+  --env-file "$ENV_FILE" -f compose.prod.yaml -p brighttodo-prod \
+  logs --tail=100 app caddy postgres
+```
+
+Не выводите `docker compose config` полностью и не печатайте env-файл: он содержит секреты. Смотрите `./scripts/deploy/status.sh`, `journalctl -u brighttodo-backup.service -n 50 --no-pager` и `docker compose ... ps -a`.
+
+| Симптом | Причина и безопасное действие |
+|---|---|
+| `Docker daemon недоступен` | Проверьте `sudo systemctl status docker` и группу `docker` пользователя; перелогиньтесь после изменения группы |
+| `не задана обязательная переменная ...` / `APP_ENV должен быть production` | Исправьте `/opt/brighttodo/config/.env.production` (права `600`), не ослабляйте production-флаги; секреты не печатайте |
+| `права файла ... должны исключать доступ группы` | `chmod 600 /opt/brighttodo/config/.env.production`, `chmod 700` на каталоги состояния/копий |
+| `порт 80/tcp уже занят...` | Остановите посторонний процесс/контейнер вручную; скрипт не трогает чужие ресурсы. Собственный Caddy при обновлении не считается конфликтом |
+| `Конфликт Docker-подсетей` | Освободите сеть или согласованно измените подсети `compose.prod.yaml` и `FORWARDED_ALLOW_IPS`; не удаляйте чужие сети автоматически |
+| `обнаружены существующие ... volumes ... без файла состояния` | Не запускайте новый deploy поверх неизвестных данных; восстановите state или проверьте существующие данные вручную с новым именем проекта после бэкапа |
+| `миграции Alembic не выполнены` | Приложение не запускалось; изучите логи `migrate`, исправьте причину, повторите deploy/update; не удаляйте volume и не запускайте старую версию при изменённой схеме |
+| `не прошла readiness` | Новая версия не прошла `/ready`; при совместимой схеме скрипт вернул прежний образ. Проверьте `status.sh` и безопасные логи `app` |
+| `резервная копия не создана` | Обновление отменено, старые копии сохранены. Проверьте место в `BRIGHTTODO_BACKUP_DIR`, права и доступность PostgreSQL; повторите позже |
+| `Откат остановлен: ... не совпадает` | Схема изменена/не подтверждена; безопасно восстановите дамп в отдельную БД через `restore.sh` и проверьте данные; не делайте downgrade на рабочей БД |
+| `Backup timer: systemd ... недоступен` | В тестовом контейнере/не Linux systemd не запущен; на VPS проверьте установку `brighttodo-backup.timer` и `journalctl` |
+| `недостаточно свободного места` | См. ниже; не запускайте `docker system prune -a`, `docker volume prune`, `docker compose down -v` на production |
+
+**При нехватке дискового пространства:** посмотрите `./scripts/deploy/status.sh` и `df -h`. Освободите место, удаляя только устаревшие локальные резервные копии BrightToDo после проверки наличия свежей проверенной копии и внешней копии (не удаляйте последний пригодный дамп и посторонние файлы), очистите старые сертификаты/логи через штатную ротацию, при необходимости расширьте диск VPS. Безопасно перенесите старые копии во внешнее хранилище и уменьшите частоту ручных копий. Не удаляйте `postgres_data` и другие production volumes и не запускайте `down -v` на существующем окружении.
+
+## 15. Ежедневные команды
+
+| Задача | Команда |
+|---|---|
+| Статус, SHA, health/ready, диск, память, копии и timer | `./scripts/deploy/status.sh` |
+| Ручная резервная копия | `./scripts/deploy/backup.sh` |
+| Проверить/поднять уже установленную версию | `./scripts/deploy/deploy.sh` |
+| Обновить до одобренного SHA | `./scripts/deploy/update.sh <полный-SHA>` |
+| Вернуть предыдущую совместимую версию | `./scripts/deploy/rollback.sh` |
+| Восстановить дамп в отдельную БД | `./scripts/deploy/restore.sh <файл.dump> <отдельная_база>` |
+| Проверить синтаксис unit-файлов (Linux) | `systemd-analyze verify deploy/systemd/brighttodo-backup.service deploy/systemd/brighttodo-backup.timer` |
+| Проверить timer на VPS (после установки) | `systemctl list-timers brighttodo-backup.timer` |
+| Безопасные логи приложения/Caddy/PostgreSQL | команда `docker compose ... logs --tail=100 app caddy postgres` из раздела 14 |
+
+## 16. Перенос на другой VPS
+
+1. Сделайте и проверьте свежую резервную копию (`backup.sh`), скопируйте её и `.env.production` на новое место защищённым каналом.
+2. Подготовьте новый Ubuntu-сервер по разделам 1–4: Docker Compose, пользователь `brighttodo`, каталоги, firewall, SSH-ключи, DNS-запись (переключение DNS выполняйте владельцем отдельно).
+3. Склонируйте приложение нужного одобренного SHA в `/opt/brighttodo/app` нового сервера, разместите конфигурацию с правами `600` и каталоги `backups`/`state` с правами `700`.
+4. Выполните `./scripts/deploy/deploy.sh` на новом сервере с пустой новой БД, затем восстановите последний проверенный дамп в отдельную БД через `./scripts/deploy/restore.sh` и проверьте данные/приложение. Не копируйте «пустой» volume PostgreSQL вместо данных и не запускайте два production-сервера на один DNS одновременно.
+5. После проверки и согласованного переключения DNS/трафика (A/AAAA) проверьте HTTPS/WSS, `/health`, `/ready`, вход и задачи. Старый сервер с данными сохраняйте до подтверждения приёмки как план возврата; не удаляйте его volume автоматически.
+6. После переноса настройте новый systemd timer и внешние копии согласно разделам 9–10.
+
+## 17. Ограничения подготовки E07-C1
+
+- Реальный VPS, домен, DNS, Let's Encrypt, SSH/firewall и установка systemd timer не выполнялись; это задачи E07-C2/владельца.
+- Скрипты проверены синтаксисом, ShellCheck, unit-файлами systemd и воспроизводимыми сценариями на изолированном Linux Docker Compose стенде в GitHub Actions; локальный Docker daemon на машине разработки недоступен.
+- Внешнее резервное копирование описано как эксплуатационная схема без подключения реальных облачных сервисов.

@@ -245,15 +245,9 @@ python -m app.modules.auth.cleanup
 
 ## Production-развёртывание
 
-Production-запуск на Linux VPS подготовлен в `compose.prod.yaml`: PostgreSQL 17 без публикации порта, одноразовый сервис миграций Alembic, приложение Uvicorn на внутреннем порту 8000 и reverse proxy Caddy с HTTPS/WSS. Образ приложения собирается из `Dockerfile` на Python 3.13 slim, запускается от непривилегированного пользователя и не содержит Playwright, браузеров и компиляторов. Публичный доступ открыт только через Caddy (порты 80 и 443).
+Production-запуск на Linux VPS подготовлен в `compose.prod.yaml`: PostgreSQL 17 без публикации порта, одноразовый сервис миграций Alembic, приложение Uvicorn на внутреннем порту 8000 и reverse proxy Caddy с HTTPS/WSS. Публичный доступ открыт только через Caddy (порты 80 и 443). Для безопасной подготовки сервера, первоначального запуска, обновления, отката, резервного копирования и диагностики используются скрипты `scripts/deploy/`, шаблон `.env.production.example` и systemd-юниты `deploy/systemd/`.
 
-Скопируйте `.env.production.example` в `.env.production`, заполните домен, email для ACME, пароль PostgreSQL, `CSRF_SECRET` и `ALLOWED_ORIGINS`, затем выполните:
-
-```bash
-docker compose --env-file .env.production -f compose.prod.yaml -p brighttodo-prod up -d --build
-```
-
-Миграции применяются автоматически сервисом `migrate` до запуска приложения. Для резервного копирования и восстановления используйте `scripts/backup/backup.sh` и `scripts/backup/restore.sh` (custom-дамп PostgreSQL, защита от перезаписи и восстановления поверх production-базы). Полная инструкция по требованиям к серверу, домену, HTTPS, обновлению, откату, резервному копированию, проверке WebSocket и поведению при недоступности PostgreSQL находится в `deploy/README.md`.
+Полная инструкция по требованиям к серверу, подготовке Ubuntu, секретам, DNS/HTTPS/WSS, первоначальному запуску `deploy.sh`, обновлению `update.sh`, откату `rollback.sh`, резервному копированию и восстановлению находится в [`deploy/README.md`](deploy/README.md).
 
 ## Проверка производительности
 
