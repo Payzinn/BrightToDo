@@ -875,3 +875,51 @@ jobs:
             rm -rf "$PROD_WORK_DIR"
           fi
           exit 0
+
+  deployment-tests:
+    name: Deployment tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: scripts/ci/deployment_scenarios.py
+
+      - name: Install deployment smoke-test dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check httpx==0.29.0 websockets==17.4
+          python -m pip check
+
+      - name: Validate shell scripts, systemd units and deployment test script
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n scripts/deploy/*.sh scripts/backup/*.sh scripts/ci/wait_for_stack.sh scripts/postgres/init-test-db.sh
+          python -m py_compile scripts/ci/deployment_scenarios.py
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y shellcheck
+          fi
+          shellcheck -x scripts/deploy/*.sh scripts/backup/backup.sh scripts/backup/restore.sh scripts/ci/wait_for_stack.sh scripts/postgres/init-test-db.sh
+          systemd-analyze verify deploy/systemd/brighttodo-backup.service deploy/systemd/brighttodo-backup.timer
+          systemd-analyze calendar '*-*-* 03:00:00 UTC' | head -n 8
+
+      - name: Run isolated deployment scenarios
+        shell: bash
+        timeout-minutes: 38
+        env:
+          DEPLOY_TEST_PROJECT: brighttodo-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          python scripts/ci/deployment_scenarios.py
