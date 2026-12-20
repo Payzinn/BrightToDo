@@ -1,7 +1,7 @@
 <aside class="sidebar" id="app-sidebar" data-sidebar aria-label="Боковая навигация">
     <div class="sidebar-top">
         <a class="brand" href="/dashboard" aria-label="BrightToDo — в личный кабинет">
-            <span class="brand-mark" aria-hidden="true">B</span>
+            {% include "_brand_mark.html" %}
             <span class="brand-text">BrightToDo</span>
         </a>
         <button
@@ -14,6 +14,17 @@
         >
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
                 <path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+        </button>
+        <button
+            class="icon-button sidebar-close-button"
+            type="button"
+            data-sidebar-close
+            aria-label="Закрыть меню"
+            title="Закрыть меню"
+        >
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
             </svg>
         </button>
     </div>
@@ -32,11 +43,14 @@
                             <span class="company-switch-caption">Компания</span>
                             <span class="company-switch-name">Выбрать компанию</span>
                         </span>
+                        <svg class="company-switch-chevron" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+                            <path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
                     </a>
                 </div>
             {% else %}
-                <details class="company-switch">
-                    <summary class="company-switch-trigger" aria-label="Переключить компанию" title="{{ nav_company.name if nav_company else 'Все компании' }}">
+                <details class="company-switch" data-company-menu>
+                    <summary class="company-switch-trigger" aria-label="Переключить компанию" title="{{ nav_company.name if nav_company else 'Выбрать компанию' }}">
                         <span class="company-avatar" aria-hidden="true">
                             {% if nav_company %}
                                 {{ nav_company.name[:1]|upper }}
@@ -48,13 +62,13 @@
                         </span>
                         <span class="company-switch-text">
                             <span class="company-switch-caption">Компания</span>
-                            <span class="company-switch-name" title="{{ nav_company.name if nav_company else 'Все компании' }}">{{ nav_company.name if nav_company else "Все компании" }}</span>
+                            <span class="company-switch-name" title="{{ nav_company.name if nav_company else 'Выбрать компанию' }}">{{ nav_company.name if nav_company else "Выбрать компанию" }}</span>
                         </span>
                         <svg class="company-switch-chevron" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
                             <path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                         </svg>
                     </summary>
-                    <div class="company-switch-menu">
+                    <div class="company-switch-menu sidebar-popover">
                         {% if nav_companies %}
                             <p class="company-switch-menu-title">Мои компании</p>
                             <ul class="company-switch-list">
@@ -64,9 +78,10 @@
                                             class="company-option{% if nav_company and company.id == nav_company.id %} is-active{% endif %}"
                                             href="/companies/{{ company.id }}"
                                             title="{{ company.name }}"
+                                            {% if nav_company and company.id == nav_company.id %}aria-current="true"{% endif %}
                                         >
                                             <span class="company-option-name">{{ company.name }}</span>
-                                            <span class="company-option-meta">{{ company.role_name }}</span>
+                                            <span class="company-option-meta">{{ company.role_name }}{% if nav_company and company.id == nav_company.id %} · текущая{% endif %}</span>
                                         </a>
                                     </li>
                                 {% endfor %}
@@ -74,17 +89,19 @@
                         {% else %}
                             <p class="company-switch-empty">Вы пока не состоите в компаниях.</p>
                         {% endif %}
-                        <a class="company-switch-all" href="/dashboard">Все компании</a>
+                        <a class="company-switch-all" href="{{ '/dashboard' if nav_companies else '/companies/new' }}">{{ "Все компании" if nav_companies else "Создать компанию" }}</a>
                     </div>
                 </details>
             {% endif %}
         </div>
 
         <nav class="sidebar-nav" aria-label="Основная навигация">
+            <p class="nav-section-title">Обзор</p>
             <a
                 class="nav-link{% if nav_active == 'dashboard' %} is-active{% endif %}"
                 href="/dashboard"
                 {% if nav_active == 'dashboard' %}aria-current="page"{% endif %}
+                aria-label="Личный кабинет"
                 title="Личный кабинет"
             >
                 <svg class="nav-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
@@ -98,6 +115,7 @@
                 <a
                     class="nav-link{% if nav_active in ('company', 'company-overview') %} is-active{% endif %}"
                     href="/companies/{{ nav_company.id }}"
+                    aria-label="Обзор компании"
                     title="Обзор компании"
                     {% if nav_active in ('company', 'company-overview') %}aria-current="page"{% endif %}
                 >
@@ -110,6 +128,7 @@
                     <a
                         class="nav-link{% if nav_active == 'company-projects' %} is-active{% endif %}"
                         href="/companies/{{ nav_company.id }}?section=projects"
+                        aria-label="Проекты"
                         title="Проекты"
                         {% if nav_active == 'company-projects' %}aria-current="page"{% endif %}
                     >
@@ -123,6 +142,7 @@
                     <a
                         class="nav-link{% if nav_active == 'company-members' %} is-active{% endif %}"
                         href="/companies/{{ nav_company.id }}?section=members"
+                        aria-label="Участники"
                         title="Участники"
                         {% if nav_active == 'company-members' %}aria-current="page"{% endif %}
                     >
@@ -136,6 +156,7 @@
                     <a
                         class="nav-link{% if nav_active == 'company-roles' %} is-active{% endif %}"
                         href="/companies/{{ nav_company.id }}?section=roles"
+                        aria-label="Роли и права"
                         title="Роли и права"
                         {% if nav_active == 'company-roles' %}aria-current="page"{% endif %}
                     >
@@ -149,6 +170,7 @@
                     <a
                         class="nav-link{% if nav_active == 'company-invitations' %} is-active{% endif %}"
                         href="/companies/{{ nav_company.id }}?section=invitations"
+                        aria-label="Приглашения"
                         title="Приглашения"
                         {% if nav_active == 'company-invitations' %}aria-current="page"{% endif %}
                     >
@@ -162,6 +184,7 @@
                     <a
                         class="nav-link{% if nav_active == 'company-settings' %} is-active{% endif %}"
                         href="/companies/{{ nav_company.id }}?section=settings"
+                        aria-label="Настройки компании"
                         title="Настройки компании"
                         {% if nav_active == 'company-settings' %}aria-current="page"{% endif %}
                     >
@@ -180,10 +203,11 @@
                                 <a
                                     class="nav-link nav-project-link{% if nav_project.id == nav_current_project_id %} is-active{% endif %}"
                                     href="/projects/{{ nav_project.id }}"
+                                    aria-label="{{ nav_project.name }}{% if nav_project.archived_at %} (архив){% endif %}"
                                     title="{{ nav_project.name }}"
                                     {% if nav_project.id == nav_current_project_id %}aria-current="page"{% endif %}
                                 >
-                                    <span class="nav-dot" aria-hidden="true"></span>
+                                    <span class="nav-project-initial" aria-hidden="true">{{ nav_project.name[:1]|upper }}</span>
                                     <span class="nav-label nav-project-name">{{ nav_project.name }}</span>
                                     {% if nav_project.archived_at %}<span class="nav-tag">архив</span>{% endif %}
                                 </a>
@@ -196,18 +220,49 @@
     </div>
 
     <div class="sidebar-footer">
-        <div class="sidebar-user" title="{{ current_user.display_name or 'Профиль' }}">
-            <span class="avatar" aria-hidden="true">{{ (current_user.display_name or current_user.email or "П")[:1]|upper }}</span>
-            <span class="sidebar-user-name">{{ current_user.display_name or "Профиль" }}</span>
-        </div>
-        <form class="logout-form" method="post" action="/logout">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button class="button button-secondary button-small sidebar-logout" type="submit" title="Выйти" aria-label="Выйти из аккаунта">
-                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
-                    <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <details class="user-menu" data-user-menu>
+            <summary
+                class="user-menu-trigger"
+                data-user-menu-trigger
+                aria-label="Меню аккаунта {{ current_user.display_name or current_user.email or 'Пользователь' }}"
+                title="{{ current_user.display_name or current_user.email or 'Профиль' }}"
+            >
+                <span class="avatar user-menu-avatar" aria-hidden="true">{{ (current_user.display_name or current_user.email or "П")[:1]|upper }}</span>
+                <span class="sidebar-user-name">{{ current_user.display_name or "Профиль" }}</span>
+                <svg class="user-menu-chevron" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+                    <path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
-                <span class="nav-label">Выйти</span>
-            </button>
-        </form>
+            </summary>
+            <div class="sidebar-popover user-menu-panel">
+                <div class="user-menu-header">
+                    <span class="avatar" aria-hidden="true">{{ (current_user.display_name or current_user.email or "П")[:1]|upper }}</span>
+                    <span class="user-menu-identity">
+                        <strong class="user-menu-name">{{ current_user.display_name or "Профиль" }}</strong>
+                        <span class="user-menu-caption">Учётная запись</span>
+                    </span>
+                </div>
+                <a class="user-menu-item" href="/dashboard">
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                        <path d="M3 10.5L12 3l9 7.5M5 9.5V21h5v-6h4v6h5V9.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span>Личный кабинет</span>
+                </a>
+                <a class="user-menu-item" href="/dashboard#profile" data-profile-edit-link>
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                        <path d="M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span>Редактировать профиль</span>
+                </a>
+                <form class="logout-form" method="post" action="/logout">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button class="user-menu-item user-menu-logout sidebar-logout" type="submit" aria-label="Выйти из аккаунта">
+                        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                            <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                        <span>Выйти</span>
+                    </button>
+                </form>
+            </div>
+        </details>
     </div>
 </aside>

@@ -1,15 +1,42 @@
 {% extends "base.html" %}
 
-{% block title %}Ошибка — BrightToDo{% endblock %}
+{% block title %}{{ error_title|default("Ошибка") }} — BrightToDo{% endblock %}
 
 {% block content %}
-<section class="auth-card card">
-    <p class="eyebrow">Ошибка {{ status_code }}</p>
-    <h1>Не удалось выполнить действие</h1>
-    <div class="alert alert-error" role="alert">{{ message }}</div>
-    <div class="actions">
-        <a class="button" href="/dashboard">В личный кабинет</a>
-        <a class="button button-secondary" href="/">На главную</a>
-    </div>
-</section>
+{% set error_title = error_title|default("Не удалось выполнить действие") %}
+{% if status_code == 404 %}
+    {% set visual_title = "Кажется, вы свернули не туда" %}
+    {% set visual_text = "Ссылка могла устареть, а страница — переехать. Вернитесь на главную или откройте личный кабинет." %}
+{% elif status_code == 403 %}
+    {% set visual_title = "Доступ к этому разделу ограничен" %}
+    {% set visual_text = "Если вам нужен доступ, обратитесь к владельцу или администратору компании." %}
+{% else %}
+    {% set visual_title = "Не удалось завершить действие" %}
+    {% set visual_text = "Попробуйте вернуться на предыдущий шаг. Если ошибка повторится, обновите страницу позже." %}
+{% endif %}
+<div class="auth-layout">
+    {% include "_auth_visual.html" %}
+    <section class="auth-panel" aria-labelledby="error-title">
+        <div class="auth-panel-inner">
+            <a class="brand auth-mobile-brand" href="/" aria-label="BrightToDo — на главную">
+                {% include "_brand_mark.html" %}
+                <span class="brand-text">BrightToDo</span>
+            </a>
+            <div class="auth-form-wrap">
+                <p class="eyebrow">Ошибка {{ status_code }}</p>
+                <h1 class="auth-title" id="error-title">{{ error_title }}</h1>
+                <div class="alert alert-error" id="error-message" role="alert">{{ message }}</div>
+                <div class="auth-actions">
+                    {% if current_user %}
+                        <a class="button button-block auth-submit" href="/dashboard">В личный кабинет</a>
+                    {% else %}
+                        <a class="button button-block auth-submit" href="/login">Войти</a>
+                    {% endif %}
+                    <a class="button button-secondary button-block" href="/">На главную</a>
+                </div>
+            </div>
+        </div>
+        <footer class="auth-footer">BrightToDo — командная доска задач</footer>
+    </section>
+</div>
 {% endblock %}

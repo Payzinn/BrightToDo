@@ -3,40 +3,60 @@
 {% block title %}Приглашение — BrightToDo{% endblock %}
 
 {% block content %}
-<section class="auth-card card">
-    <p class="eyebrow">Приглашение в компанию</p>
-    <h1>{{ details.company_name }}</h1>
-    {% if details.company_description %}
-        <p class="lead">{{ details.company_description }}</p>
-    {% endif %}
-    <p>
-        Вам предлагают присоединиться к компании с ролью
-        <strong>{{ details.role_name }}</strong>.
-    </p>
+{% set visual_title = "Присоединяйтесь к команде" %}
+{% set visual_text = "BrightToDo объединяет проекты, задачи и совместную работу в одном спокойном рабочем пространстве." %}
+<div class="auth-layout">
+    {% include "_auth_visual.html" %}
+    <section class="auth-panel" aria-labelledby="invitation-title">
+        <div class="auth-panel-inner">
+            <a class="brand auth-mobile-brand" href="/" aria-label="BrightToDo — на главную">
+                {% include "_brand_mark.html" %}
+                <span class="brand-text">BrightToDo</span>
+            </a>
+            <div class="auth-form-wrap">
+                <p class="eyebrow">Приглашение в компанию</p>
+                <h1 class="auth-title" id="invitation-title">{{ details.company_name }}</h1>
+                {% if details.company_description %}
+                    <p class="auth-lead">{{ details.company_description }}</p>
+                {% endif %}
 
-    {% if current_user %}
-        {% if is_member %}
-            <div class="alert alert-info" role="status">
-                Вы уже состоите в этой компании.
+                <div class="invitation-context">
+                    <span class="invitation-context-label">Вам предлагают присоединиться к компании с ролью</span>
+                    <span class="role-chip">{{ details.role_name }}</span>
+                </div>
+
+                {% if current_user %}
+                    {% if is_member %}
+                        <div class="alert alert-info" role="status">
+                            Вы уже состоите в этой компании.
+                        </div>
+                        <div class="auth-actions">
+                            <a class="button button-block auth-submit" href="/companies/{{ details.company_id }}">Открыть компанию</a>
+                        </div>
+                    {% else %}
+                        <form class="form auth-form" method="post" action="/invitations/accept">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                            <input type="hidden" name="token" value="{{ invitation_token }}">
+                            <button class="button button-block auth-submit" type="submit">Принять приглашение</button>
+                        </form>
+                        <p class="form-footer"><a href="/dashboard">Перейти в личный кабинет</a></p>
+                    {% endif %}
+                {% else %}
+                    <p class="auth-lead">
+                        Чтобы принять приглашение, войдите или зарегистрируйтесь.
+                    </p>
+                    <div class="auth-actions">
+                        <a class="button button-block auth-submit" href="/login">Войти</a>
+                        <a class="button button-secondary button-block" href="/register">Зарегистрироваться</a>
+                    </div>
+                    <p class="hint auth-hint">
+                        После входа вы вернётесь к подтверждению приглашения. При регистрации по этой ссылке
+                        вы сразу вступите в компанию.
+                    </p>
+                {% endif %}
             </div>
-            <div class="actions">
-                <a class="button" href="/companies/{{ details.company_id }}">Открыть компанию</a>
-            </div>
-        {% else %}
-            <form class="form" method="post" action="/invitations/accept">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <input type="hidden" name="token" value="{{ invitation_token }}">
-                <button class="button button-block" type="submit">Принять приглашение</button>
-            </form>
-            <p class="form-footer"><a href="/dashboard">Перейти в личный кабинет</a></p>
-        {% endif %}
-    {% else %}
-        <p>Чтобы принять приглашение, войдите или зарегистрируйтесь.</p>
-        <div class="actions">
-            <a class="button" href="/login">Войти</a>
-            <a class="button button-secondary" href="/register">Зарегистрироваться</a>
         </div>
-        <p class="hint">После входа вы вернётесь к подтверждению приглашения. При регистрации по этой ссылке вы сразу вступите в компанию.</p>
-    {% endif %}
-</section>
+        <footer class="auth-footer">BrightToDo — командная доска задач</footer>
+    </section>
+</div>
 {% endblock %}

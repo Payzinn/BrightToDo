@@ -1,0 +1,84 @@
+{% set visual_title = visual_title|default("Все задачи команды в одном месте") %}
+{% set visual_text = visual_text|default("Создавайте проекты, распределяйте задачи и следите за работой команды в реальном времени.") %}
+<section class="auth-visual" aria-label="О BrightToDo">
+    <a class="brand auth-brand" href="/">
+        {% include "_brand_mark.html" %}
+        <span class="brand-text">BrightToDo</span>
+    </a>
+    <div class="auth-visual-copy">
+        <p class="auth-visual-title">{{ visual_title }}</p>
+        <p class="auth-visual-text">{{ visual_text }}</p>
+    </div>
+    <svg class="auth-illustration" viewBox="0 0 560 360" role="img" aria-label="Схематичная доска задач с колонками и карточками">
+        <rect class="ill-canvas" x="8" y="8" width="544" height="344" rx="22"></rect>
+        <rect class="ill-column" x="36" y="42" width="154" height="276" rx="14"></rect>
+        <rect class="ill-column" x="203" y="42" width="154" height="276" rx="14"></rect>
+        <rect class="ill-column ill-column-accent" x="370" y="42" width="154" height="276" rx="14"></rect>
+        <circle class="ill-dot ill-dot-primary" cx="58" cy="68" r="4"></circle>
+        <rect class="ill-heading" x="68" y="63" width="58" height="9" rx="4.5"></rect>
+        <circle class="ill-dot ill-dot-muted" cx="225" cy="68" r="4"></circle>
+        <rect class="ill-heading" x="235" y="63" width="48" height="9" rx="4.5"></rect>
+        <circle class="ill-dot ill-dot-success" cx="392" cy="68" r="4"></circle>
+        <rect class="ill-heading" x="402" y="63" width="40" height="9" rx="4.5"></rect>
+
+        <g class="ill-card">
+            <rect x="48" y="88" width="130" height="66" rx="10"></rect>
+            <rect class="ill-badge ill-badge-primary" x="58" y="98" width="42" height="8" rx="4"></rect>
+            <rect class="ill-line ill-line-strong" x="58" y="116" width="94" height="7" rx="3.5"></rect>
+            <rect class="ill-line" x="58" y="131" width="64" height="6" rx="3"></rect>
+        </g>
+        <g class="ill-card">
+            <rect x="48" y="166" width="130" height="76" rx="10"></rect>
+            <rect class="ill-badge ill-badge-warning" x="58" y="176" width="46" height="8" rx="4"></rect>
+            <rect class="ill-line ill-line-strong" x="58" y="194" width="100" height="7" rx="3.5"></rect>
+            <rect class="ill-line" x="58" y="209" width="78" height="6" rx="3"></rect>
+            <circle class="ill-avatar" cx="64" cy="229" r="5"></circle>
+            <rect class="ill-line" x="74" y="226" width="42" height="6" rx="3"></rect>
+        </g>
+        <g class="ill-card">
+            <rect x="48" y="254" width="130" height="48" rx="10"></rect>
+            <rect class="ill-badge ill-badge-muted" x="58" y="264" width="34" height="8" rx="4"></rect>
+            <rect class="ill-line ill-line-strong" x="58" y="281" width="86" height="7" rx="3.5"></rect>
+        </g>
+
+        <g class="ill-card">
+            <rect x="215" y="88" width="130" height="76" rx="10"></rect>
+            <rect class="ill-badge ill-badge-warning" x="225" y="98" width="50" height="8" rx="4"></rect>
+            <rect class="ill-line ill-line-strong" x="225" y="116" width="100" height="7" rx="3.5"></rect>
+            <rect class="ill-line" x="225" y="131" width="70" height="6" rx="3"></rect>
+            <circle class="ill-avatar" cx="231" cy="151" r="5"></circle>
+            <rect class="ill-line" x="241" y="148" width="48" height="6" rx="3"></rect>
+        </g>
+        <g class="ill-card">
+            <rect x="215" y="176" width="130" height="62" rx="10"></rect>
+            <rect class="ill-badge ill-badge-primary" x="225" y="186" width="38" height="8" rx="4"></rect>
+            <rect class="ill-line ill-line-strong" x="225" y="204" width="94" height="7" rx="3.5"></rect>
+            <rect class="ill-line" x="225" y="219" width="58" height="6" rx="3"></rect>
+        </g>
+        <rect class="ill-add" x="215" y="250" width="130" height="32" rx="9"></rect>
+        <path class="ill-plus" d="M232 266h10M237 261v10" fill="none" stroke-width="2" stroke-linecap="round"></path>
+        <rect class="ill-line" x="252" y="262" width="62" height="7" rx="3.5"></rect>
+
+        <g class="ill-card ill-card-done">
+            <rect x="382" y="88" width="130" height="66" rx="10"></rect>
+            <rect class="ill-badge ill-badge-success" x="392" y="98" width="38" height="8" rx="4"></rect>
+            <rect class="ill-line ill-line-strong" x="392" y="116" width="88" height="7" rx="3.5"></rect>
+            <rect class="ill-line" x="392" y="132" width="64" height="6" rx="3"></rect>
+        </g>
+        <g class="ill-card ill-card-done">
+            <rect x="382" y="166" width="130" height="62" rx="10"></rect>
+            <rect class="ill-badge ill-badge-success" x="392" y="176" width="44" height="8" rx="4"></rect>
+            <rect class="ill-line ill-line-strong" x="392" y="194" width="82" height="7" rx="3.5"></rect>
+            <circle class="ill-check-bg" cx="493" cy="209" r="10"></circle>
+            <path class="ill-check" d="M488.5 209l3.2 3.2 5.8-6.4" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+        </g>
+        <g class="ill-card ill-card-done">
+            <rect x="382" y="240" width="130" height="46" rx="10"></rect>
+            <rect class="ill-badge ill-badge-success" x="392" y="250" width="34" height="8" rx="4"></rect>
+            <rect class="ill-line ill-line-strong" x="392" y="267" width="74" height="7" rx="3.5"></rect>
+        </g>
+        <g class="ill-cursor">
+            <path d="M292 286l4 22 5-8 9 5 3-4-9-5 7-6z" class="ill-cursor-fill"></path>
+        </g>
+    </svg>
+</section>

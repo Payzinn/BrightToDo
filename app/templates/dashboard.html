@@ -75,7 +75,7 @@
             </div>
             <span class="avatar" aria-hidden="true">{{ (current_user.display_name or current_user.email or "П")[:1]|upper }}</span>
         </div>
-        <details class="profile-editor" {% if errors %}open{% endif %}>
+        <details class="profile-editor" id="profile" {% if errors %}open{% endif %}>
             <summary class="button button-secondary button-small profile-edit-toggle">Редактировать</summary>
             <form class="form form-compact" method="post" action="/dashboard/profile">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

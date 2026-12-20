@@ -6,9 +6,18 @@
     <meta name="referrer" content="no-referrer">
     <meta name="csrf-token" content="{{ csrf_token }}">
     <title>{% block title %}BrightToDo{% endblock %}</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563EB'/%3E%3Ctext x='32' y='45' font-size='38' font-family='Arial,sans-serif' font-weight='700' text-anchor='middle' fill='white'%3EB%3C/text%3E%3C/svg%3E">
-    <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}">
-    <script type="module" src="{{ url_for('static', path='js/main.js') }}"></script>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', path='favicon.svg') }}">
+    <link rel="stylesheet" href="{{ url_for('static', path='css/tokens.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', path='css/base.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', path='css/components.css') }}">
+    {% if show_sidebar %}
+        <link rel="stylesheet" href="{{ url_for('static', path='css/layout.css') }}">
+        <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}">
+        <script type="module" src="{{ url_for('static', path='js/main.js') }}"></script>
+    {% else %}
+        <link rel="stylesheet" href="{{ url_for('static', path='css/auth.css') }}">
+        <script type="module" src="{{ url_for('static', path='js/auth.js') }}"></script>
+    {% endif %}
 </head>
 <body class="{% if show_sidebar %}app-body{% else %}auth-body{% endif %}" data-page="{{ page_name|default('') }}">
     {% if show_sidebar %}
@@ -31,10 +40,10 @@
                         </svg>
                     </button>
                     <a class="mobile-topbar-brand" href="/dashboard" aria-label="BrightToDo — в личный кабинет">
-                        <span class="brand-mark" aria-hidden="true">B</span>
+                        {% include "_brand_mark.html" %}
                         <span>BrightToDo</span>
                     </a>
-                    <div class="topbar-context" aria-label="Текущий раздел">
+                    <div class="topbar-context" aria-label="Навигационная цепочка">
                         {% if nav_company %}
                             <a class="crumb-link" href="/companies/{{ nav_company.id }}" title="{{ nav_company.name }}">{{ nav_company.name }}</a>
                             {% if nav_current_project_id %}
@@ -49,20 +58,10 @@
                             <span class="crumb-current">Личный кабинет</span>
                         {% endif %}
                     </div>
-                    <div class="topbar-user">
-                        <span class="avatar avatar-small" role="img" aria-label="Профиль: {{ current_user.display_name or 'Пользователь' }}" title="{{ current_user.display_name or 'Профиль' }}">{{ (current_user.display_name or current_user.email or "П")[:1]|upper }}</span>
-                    </div>
                 </header>
                 <main class="page-main" id="main-content">
     {% else %}
-        <div class="auth-shell">
-            <header class="auth-header">
-                <a class="auth-brand" href="/">
-                    <span class="brand-mark" aria-hidden="true">B</span>
-                    <span>BrightToDo</span>
-                </a>
-            </header>
-            <main class="auth-main" id="main-content">
+        <main class="auth-main" id="main-content">
     {% endif %}
     {% block content %}{% endblock %}
     {% if show_sidebar %}
@@ -70,11 +69,7 @@
             </div>
         </div>
     {% else %}
-            </main>
-            <footer class="auth-footer">
-                <p>BrightToDo — командная доска задач</p>
-            </footer>
-        </div>
+        </main>
     {% endif %}
     <div class="toast-region" id="toast-region" role="region" aria-live="polite" aria-label="Уведомления"></div>
 </body>

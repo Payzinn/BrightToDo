@@ -3,24 +3,38 @@
 {% block title %}BrightToDo — командная доска задач{% endblock %}
 
 {% block content %}
-<section class="auth-card auth-hero card">
-    <p class="eyebrow">Командная работа</p>
-    <h1>BrightToDo</h1>
-    <p class="lead">
-        BrightToDo помогает команде создавать компании и проекты, распределять задачи
-        и синхронизировать изменения в реальном времени.
-    </p>
-    {% if current_user %}
-        <p>Вы вошли как <strong>{{ current_user.email }}</strong>.</p>
-        <div class="actions">
-            <a class="button" href="/dashboard">Перейти в личный кабинет</a>
+{% set visual_title = "Все задачи команды в одном месте" %}
+{% set visual_text = "Создавайте проекты, распределяйте задачи и следите за работой команды в реальном времени." %}
+<div class="auth-layout">
+    {% include "_auth_visual.html" %}
+    <section class="auth-panel" aria-labelledby="home-title">
+        <div class="auth-panel-inner">
+            <a class="brand auth-mobile-brand" href="/" aria-label="BrightToDo — на главную">
+                {% include "_brand_mark.html" %}
+                <span class="brand-text">BrightToDo</span>
+            </a>
+            <div class="auth-form-wrap">
+                <p class="eyebrow">Командная работа</p>
+                <h1 class="auth-title" id="home-title">BrightToDo</h1>
+                <p class="auth-lead">
+                    BrightToDo помогает команде создавать компании и проекты, распределять задачи
+                    и синхронизировать изменения в реальном времени.
+                </p>
+                {% if current_user %}
+                    <p class="auth-lead">Вы вошли как <strong>{{ current_user.email }}</strong>.</p>
+                    <div class="auth-actions">
+                        <a class="button button-block auth-submit" href="/dashboard">Перейти в личный кабинет</a>
+                    </div>
+                {% else %}
+                    <p class="auth-lead">Создайте аккаунт или войдите, чтобы начать работу.</p>
+                    <div class="auth-actions">
+                        <a class="button button-block auth-submit" href="/login">Войти</a>
+                        <a class="button button-secondary button-block" href="/register">Зарегистрироваться</a>
+                    </div>
+                {% endif %}
+            </div>
         </div>
-    {% else %}
-        <p class="lead">Создайте аккаунт или войдите, чтобы начать работу.</p>
-        <div class="actions">
-            <a class="button" href="/register">Зарегистрироваться</a>
-            <a class="button button-secondary" href="/login">Войти</a>
-        </div>
-    {% endif %}
-</section>
+        <footer class="auth-footer">BrightToDo — командная доска задач</footer>
+    </section>
+</div>
 {% endblock %}

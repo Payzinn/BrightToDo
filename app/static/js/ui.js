@@ -293,60 +293,85 @@ function createSvgIcon(width = 18, height = 18, path = "") {
 
 function renderLazyCompanySwitcher(container, companies) {
     container.replaceChildren();
+
+    const createAvatar = (label) => {
+        const avatar = document.createElement("span");
+        avatar.className = "company-avatar";
+        avatar.setAttribute("aria-hidden", "true");
+        if (label) {
+            avatar.textContent = label;
+        } else {
+            avatar.append(createSvgIcon(18, 18, "M4 21V8l8-5 8 5v13M9 21v-6h6v6"));
+        }
+        return avatar;
+    };
+
+    const createTextWrap = (captionText, nameText) => {
+        const textWrap = document.createElement("span");
+        textWrap.className = "company-switch-text";
+        const caption = document.createElement("span");
+        caption.className = "company-switch-caption";
+        caption.textContent = captionText;
+        const name = document.createElement("span");
+        name.className = "company-switch-name";
+        name.textContent = nameText;
+        textWrap.append(caption, name);
+        return textWrap;
+    };
+
+    if (companies.length === 0) {
+        const link = document.createElement("a");
+        link.className = "company-switch-trigger";
+        link.href = "/companies/new";
+        link.title = "Создать компанию";
+        const plus = createSvgIcon(16, 16, "M12 5v14M5 12h14");
+        plus.classList.add("company-switch-chevron");
+        link.append(
+            createAvatar(""),
+            createTextWrap("Компания", "Создать компанию"),
+            plus,
+        );
+        container.append(link);
+        return;
+    }
+
     const details = document.createElement("details");
     details.className = "company-switch";
+    details.dataset.companyMenu = "";
 
     const summary = document.createElement("summary");
     summary.className = "company-switch-trigger";
     summary.setAttribute("aria-label", "Переключить компанию");
-    const avatar = document.createElement("span");
-    avatar.className = "company-avatar";
-    avatar.setAttribute("aria-hidden", "true");
-    avatar.textContent = "К";
-    const textWrap = document.createElement("span");
-    textWrap.className = "company-switch-text";
-    const caption = document.createElement("span");
-    caption.className = "company-switch-caption";
-    caption.textContent = "Компания";
-    const name = document.createElement("span");
-    name.className = "company-switch-name";
-    name.textContent = "Выбрать компанию";
-    textWrap.append(caption, name);
+    summary.title = "Выбрать компанию";
     const chevron = createSvgIcon(16, 16, "M7 10l5 5 5-5");
     chevron.classList.add("company-switch-chevron");
-    summary.append(avatar, textWrap, chevron);
+    summary.append(createAvatar("К"), createTextWrap("Компания", "Выбрать компанию"), chevron);
 
     const menu = document.createElement("div");
-    menu.className = "company-switch-menu";
-    if (companies.length > 0) {
-        const title = document.createElement("p");
-        title.className = "company-switch-menu-title";
-        title.textContent = "Мои компании";
-        const list = document.createElement("ul");
-        list.className = "company-switch-list";
-        for (const company of companies) {
-            const item = document.createElement("li");
-            const link = document.createElement("a");
-            link.className = "company-option";
-            link.href = `/companies/${encodeURIComponent(company.id)}`;
-            link.title = company.name;
-            const optionName = document.createElement("span");
-            optionName.className = "company-option-name";
-            optionName.textContent = company.name;
-            const meta = document.createElement("span");
-            meta.className = "company-option-meta";
-            meta.textContent = company.role_name;
-            link.append(optionName, meta);
-            item.append(link);
-            list.append(item);
-        }
-        menu.append(title, list);
-    } else {
-        const empty = document.createElement("p");
-        empty.className = "company-switch-empty";
-        empty.textContent = "Вы пока не состоите в компаниях.";
-        menu.append(empty);
+    menu.className = "company-switch-menu sidebar-popover";
+    const title = document.createElement("p");
+    title.className = "company-switch-menu-title";
+    title.textContent = "Мои компании";
+    const list = document.createElement("ul");
+    list.className = "company-switch-list";
+    for (const company of companies) {
+        const item = document.createElement("li");
+        const link = document.createElement("a");
+        link.className = "company-option";
+        link.href = `/companies/${encodeURIComponent(company.id)}`;
+        link.title = company.name;
+        const optionName = document.createElement("span");
+        optionName.className = "company-option-name";
+        optionName.textContent = company.name;
+        const meta = document.createElement("span");
+        meta.className = "company-option-meta";
+        meta.textContent = company.role_name;
+        link.append(optionName, meta);
+        item.append(link);
+        list.append(item);
     }
+    menu.append(title, list);
+
     const allLink = document.createElement("a");
     allLink.className = "company-switch-all";
     allLink.href = "/dashboard";
@@ -366,6 +391,7 @@ export function initSidebar() {
     const toggle = shell.querySelector("[data-sidebar-toggle]");
     const backdrop = shell.querySelector("[data-sidebar-backdrop]");
     const collapseButton = shell.querySelector("[data-sidebar-collapse]");
+    const closeButton = shell.querySelector("[data-sidebar-close]");
     const mediaQuery = window.matchMedia("(min-width: 1024px)");
 
     let drawerOpen = false;
@@ -398,9 +424,11 @@ export function initSidebar() {
             toggle.setAttribute("aria-expanded", "true");
             toggle.setAttribute("aria-label", "Закрыть меню");
         }
-        const firstLink = sidebar ? sidebar.querySelector("a[href], button:not([disabled])") : null;
-        if (firstLink instanceof HTMLElement) {
-            window.requestAnimationFrame(() => firstLink.focus());
+        const firstFocus =
+            closeButton ||
+            (sidebar ? sidebar.querySelector("a[href], button:not([disabled])") : null);
+        if (firstFocus instanceof HTMLElement) {
+            window.requestAnimationFrame(() => firstFocus.focus());
         }
     };
 
@@ -412,6 +440,9 @@ export function initSidebar() {
                 openDrawer();
             }
         });
+    }
+    if (closeButton) {
+        closeButton.addEventListener("click", () => closeDrawer());
     }
     if (backdrop) {
         backdrop.addEventListener("click", () => closeDrawer());
@@ -428,6 +459,9 @@ export function initSidebar() {
                 return;
             }
             if (event.key === "Escape") {
+                if (sidebar.querySelector("details[open]")) {
+                    return;
+                }
                 event.preventDefault();
                 closeDrawer();
                 return;
@@ -436,7 +470,11 @@ export function initSidebar() {
         });
     }
     document.addEventListener("keydown", (event) => {
-        if (event.key === "Escape" && drawerOpen) {
+        if (
+            event.key === "Escape" &&
+            drawerOpen &&
+            !(event.target instanceof Element && event.target.closest("details[open]"))
+        ) {
             closeDrawer();
         }
     });
@@ -513,20 +551,26 @@ export function initCopyButtons() {
 }
 
 export function initFloatingMenus() {
+    const resetPopoverStyles = (popover) => {
+        if (!(popover instanceof HTMLElement)) {
+            return;
+        }
+        for (const property of ["position", "right", "left", "top", "bottom", "width", "zIndex"]) {
+            popover.style[property] = "";
+        }
+    };
+
     const positionCardMenu = (details) => {
         const summary = details.querySelector(":scope > summary");
         const popover = details.querySelector(":scope > .menu-popover");
         if (!summary || !popover) {
             return;
         }
-        if (!details.classList.contains("card-menu")) {
-            return;
-        }
-        const rect = summary.getBoundingClientRect();
         popover.style.position = "fixed";
         popover.style.right = "auto";
         popover.style.left = "0px";
         popover.style.top = "0px";
+        const rect = summary.getBoundingClientRect();
         const popRect = popover.getBoundingClientRect();
         const width = popRect.width || 204;
         const height = popRect.height || 200;
@@ -538,17 +582,95 @@ export function initFloatingMenus() {
         }
         popover.style.left = `${left}px`;
         popover.style.top = `${top}px`;
+        popover.style.zIndex = "80";
     };
+
+    const isSidebarCollapsed = () =>
+        Boolean(document.querySelector("[data-app-shell]")?.classList.contains("sidebar-collapsed")) &&
+        window.matchMedia("(min-width: 1024px)").matches;
+
+    const positionSidebarMenu = (details) => {
+        const summary = details.querySelector(":scope > summary");
+        const popover = details.querySelector(":scope > .sidebar-popover");
+        if (!summary || !popover) {
+            return;
+        }
+        popover.style.position = "fixed";
+        popover.style.right = "auto";
+        popover.style.bottom = "auto";
+        popover.style.left = "0px";
+        popover.style.top = "0px";
+        popover.style.width = "";
+        const rect = summary.getBoundingClientRect();
+        const popRect = popover.getBoundingClientRect();
+        const margin = 8;
+        const viewportWidth = window.innerWidth;
+        const viewportHeight = window.innerHeight;
+        const sidebar = document.querySelector(".sidebar");
+        const sidebarWidth = sidebar ? sidebar.getBoundingClientRect().width : 240;
+        const collapsed = isSidebarCollapsed();
+        const preferredWidth = collapsed
+            ? 232
+            : Math.max(200, Math.min(276, sidebarWidth - 24));
+        const width = Math.min(preferredWidth, viewportWidth - margin * 2);
+        let left = rect.left;
+        if (collapsed && rect.right + 16 + width <= viewportWidth - margin) {
+            left = rect.right + 16;
+        } else if (left + width > viewportWidth - margin) {
+            left = Math.max(margin, viewportWidth - width - margin);
+        }
+        left = Math.max(margin, left);
+        let top;
+        if (details.classList.contains("user-menu")) {
+            top = rect.top - popRect.height - 8;
+            if (top < margin) {
+                top = rect.bottom + 8;
+            }
+        } else {
+            top = rect.top;
+            if (top + popRect.height > viewportHeight - margin) {
+                top = Math.max(margin, rect.top - popRect.height - 8);
+            }
+        }
+        top = Math.max(margin, Math.min(top, viewportHeight - margin - popRect.height));
+        popover.style.width = `${width}px`;
+        popover.style.left = `${left}px`;
+        popover.style.top = `${top}px`;
+        popover.style.zIndex = "140";
+    };
+
+    const positionMenu = (details) => {
+        if (details.classList.contains("card-menu")) {
+            positionCardMenu(details);
+        } else if (details.matches("details.company-switch, details.user-menu")) {
+            positionSidebarMenu(details);
+        }
+    };
+
+    const MENU_SELECTOR = "details.menu, details.company-switch, details.user-menu";
+    const getPopover = (details) =>
+        details.querySelector(":scope > .menu-popover, :scope > .sidebar-popover");
 
     document.addEventListener(
         "toggle",
         (event) => {
             const details = event.target;
-            if (!(details instanceof HTMLDetailsElement) || !details.classList.contains("menu")) {
+            if (!(details instanceof HTMLDetailsElement)) {
+                return;
+            }
+            const popover = getPopover(details);
+            if (!popover) {
                 return;
             }
             if (details.open) {
-                if (details.classList.contains("card-menu")) {
+                if (details.matches("details.company-switch, details.user-menu")) {
+                    positionSidebarMenu(details);
+                    window.requestAnimationFrame(() => {
+                        if (details.open) {
+                            positionSidebarMenu(details);
+                        }
+                    });
+                } else if (details.classList.contains("card-menu")) {
                     window.requestAnimationFrame(() => {
                         if (details.open) {
                             positionCardMenu(details);
@@ -556,29 +678,28 @@ export function initFloatingMenus() {
                     });
                 }
             } else {
-                const popover = details.querySelector(":scope > .menu-popover");
-                if (popover instanceof HTMLElement) {
-                    popover.style.position = "";
-                    popover.style.left = "";
-                    popover.style.top = "";
-                    popover.style.right = "";
-                }
+                resetPopoverStyles(popover);
             }
         },
         true,
     );
 
+    const closeDetails = (details) => {
+        details.removeAttribute("open");
+        resetPopoverStyles(getPopover(details));
+    };
+
     const closeMenus = (except = null) => {
-        for (const details of document.querySelectorAll("details.menu[open]")) {
+        for (const details of document.querySelectorAll(`${MENU_SELECTOR}[open]`)) {
             if (details !== except) {
-                details.removeAttribute("open");
+                closeDetails(details);
             }
         }
     };
 
     document.addEventListener("click", (event) => {
         const target = event.target instanceof Element ? event.target : null;
-        const currentMenu = target ? target.closest("details.menu") : null;
+        const currentMenu = target ? target.closest(MENU_SELECTOR) : null;
         if (target && target.closest("summary")) {
             closeMenus(currentMenu);
             return;
@@ -590,18 +711,69 @@ export function initFloatingMenus() {
         if (event.key !== "Escape" || document.querySelector("dialog[open]")) {
             return;
         }
-        for (const details of document.querySelectorAll("details.menu[open]")) {
-            details.removeAttribute("open");
+        const openMenus = Array.from(document.querySelectorAll(`${MENU_SELECTOR}[open]`));
+        if (!openMenus.length) {
+            return;
+        }
+        event.preventDefault();
+        for (const details of openMenus) {
+            const hadFocus = details.contains(document.activeElement);
+            closeDetails(details);
+            if (hadFocus) {
+                details.querySelector(":scope > summary")?.focus();
+            }
         }
     });
 
     const closeCardMenus = () => {
         for (const details of document.querySelectorAll("details.card-menu[open]")) {
-            details.removeAttribute("open");
+            closeDetails(details);
         }
     };
-    document.addEventListener("scroll", closeCardMenus, true);
-    window.addEventListener("resize", closeCardMenus);
+    const closeSidebarMenus = () => {
+        for (const details of document.querySelectorAll(
+            "details.company-switch[open], details.user-menu[open]",
+        )) {
+            closeDetails(details);
+        }
+    };
+    document.addEventListener(
+        "scroll",
+        (event) => {
+            closeCardMenus();
+            if (event.target instanceof Element && event.target.closest(".sidebar-scroll")) {
+                closeSidebarMenus();
+            }
+        },
+        true,
+    );
+    window.addEventListener("resize", () => {
+        closeCardMenus();
+        closeSidebarMenus();
+    });
+}
+
+export function initProfileEditor() {
+    const editor = document.querySelector(".profile-editor");
+    if (!(editor instanceof HTMLDetailsElement)) {
+        return;
+    }
+    const openFromHash = () => {
+        if (window.location.hash !== "#profile") {
+            return;
+        }
+        editor.open = true;
+        editor.scrollIntoView({ block: "start" });
+        window.requestAnimationFrame(() => {
+            const input = editor.querySelector("input:not([type='hidden'])");
+            if (input instanceof HTMLElement) {
+                input.focus({ preventScroll: true });
+            }
+        });
+    };
+    openFromHash();
+    window.addEventListener("hashchange", openFromHash);
+    window.addEventListener("load", openFromHash, { once: true });
 }
 
 export function initProjectDialogs() {

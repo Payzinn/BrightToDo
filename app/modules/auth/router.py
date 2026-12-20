@@ -107,15 +107,43 @@ def _clear_invitation_cookie(response: Response) -> None:
     )
 
 
-def _validation_messages(error: ValidationError) -> list[str]:
+def _validation_feedback(
+    error: ValidationError,
+) -> tuple[list[str], dict[str, list[str]]]:
     messages: list[str] = []
+    field_errors: dict[str, list[str]] = {}
+    field_names = {"email", "display_name", "password", "password_confirmation"}
     for item in error.errors():
         message = str(item.get("msg", "Некорректные данные"))
         if message.startswith("Value error, "):
             message = message.removeprefix("Value error, ")
         if message not in messages:
             messages.append(message)
-    return messages
+        location = item.get("loc") or ()
+        field = location[-1] if location else None
+        if field not in field_names:
+            if message == "Пароли не совпадают":
+                field = "password_confirmation"
+            elif "Парол" in message:
+                field = "password"
+            else:
+                field = None
+        if isinstance(field, str):
+            bucket = field_errors.setdefault(field, [])
+            if message not in bucket:
+                bucket.append(message)
+    return messages, field_errors
+
+
+def _validation_messages(error: ValidationError) -> list[str]:
+    return _validation_feedback(error)[0]
+
+
+def _login_context(**extra: object) -> dict[str, object]:
+    return {
+        "registration_closed": get_registration_mode() == "invite_only",
+        **extra,
+    }
 
 
 def _render_page(
@@ -175,18 +203,19 @@ def _clear_session_cookie(response: Response) -> None:
     )
 
 
-def _csrf_forbidden_response() -> HTMLResponse:
-    response = HTMLResponse(
-        "<!DOCTYPE html>"
-        '<html lang="ru"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        "<title>Запрос отклонён — BrightToDo</title>"
-        '<link rel="stylesheet" href="/static/css/style.css"></head>'
-        '<body><div class="page"><main class="card">'
-        "<h1>Запрос отклонён</h1>"
-        "<p>Недействительный CSRF-токен. Обновите страницу и попробуйте снова.</p>"
-        '<p><a href="/">Вернуться на главную</a></p>'
-        "</main></div></body></html>",
+def _csrf_forbidden_response(
+    request: Request,
+    current_user: User | None = None,
+) -> HTMLResponse:
+    response = templates.TemplateResponse(
+        request=request,
+        name="error.html",
+        context={
+            "status_code": 403,
+            "error_title": "Доступ ограничен",
+            "message": CSRF_ERROR_MESSAGE,
+            "current_user": current_user,
+        },
         status_code=403,
     )
     response.headers["Cache-Control"] = "no-store"
@@ -346,8 +375,10 @@ async def register_submit(
             }
         )
     except ValidationError as error:
+        messages, field_errors = _validation_feedback(error)
         context = {
-            "errors": _validation_messages(error),
+            "errors": messages,
+            "field_errors": field_errors,
             "email": _display_email(form),
             "display_name": _display_name_value(form),
         }
@@ -378,6 +409,7 @@ async def register_submit(
                 "register.html",
                 context={
                     "errors": [EMAIL_EXISTS_INVITATION_MESSAGE],
+                    "field_errors": {"email": [EMAIL_EXISTS_INVITATION_MESSAGE]},
                     "email": data.email,
                     "display_name": _display_name_value(form),
                     "invitation_details": invitation_details,
@@ -405,6 +437,7 @@ async def register_submit(
             "register.html",
             context={
                 "errors": [EMAIL_EXISTS_ERROR_MESSAGE],
+                "field_errors": {"email": [EMAIL_EXISTS_ERROR_MESSAGE]},
                 "email": data.email,
                 "display_name": _display_name_value(form),
             },
@@ -425,7 +458,7 @@ async def login_page(request: Request, current_user: OptionalCurrentUser) -> Res
             context["success_message"] = REGISTER_SUCCESS_MESSAGE
     if request.cookies.get(INVITATION_COOKIE_NAME):
         context["invitation_pending"] = True
-    return _render_page(request, "login.html", context=context)
+    return _render_page(request, "login.html", context=_login_context(**context))
 
 
 @router.post("/login")
@@ -439,7 +472,7 @@ async def login_submit(
         return _render_page(
             request,
             "login.html",
-            context={"errors": [CSRF_ERROR_MESSAGE], "email": email_value},
+            context=_login_context(errors=[CSRF_ERROR_MESSAGE], email=email_value),
             status_code=403,
             force_new_csrf=True,
         )
@@ -461,7 +494,7 @@ async def login_submit(
         response = _render_page(
             request,
             "login.html",
-            context={"errors": [RATE_LIMIT_ERROR_MESSAGE], "email": email_value},
+            context=_login_context(errors=[RATE_LIMIT_ERROR_MESSAGE], email=email_value),
             status_code=429,
         )
         response.headers["Retry-After"] = str(error.retry_after_seconds)
@@ -470,7 +503,7 @@ async def login_submit(
         return _render_page(
             request,
             "login.html",
-            context={"errors": [LOGIN_ERROR_MESSAGE], "email": email_value},
+            context=_login_context(errors=[LOGIN_ERROR_MESSAGE], email=email_value),
             status_code=401,
         )
     _user, token = result
@@ -485,11 +518,12 @@ async def login_submit(
 @router.post("/logout")
 async def logout_submit(
     request: Request,
+    current_user: OptionalCurrentUser,
     db: Annotated[AsyncSession, Depends(get_session)],
 ) -> Response:
     form = await _read_form(request)
     if not is_valid_csrf_submission(request, form.get("csrf_token")):
-        return _csrf_forbidden_response()
+        return _csrf_forbidden_response(request, current_user)
     raw_token = request.cookies.get(get_session_cookie_name())
     await logout_user(db, raw_token)
     response = _redirect("/login", csrf_value=create_csrf_value())
