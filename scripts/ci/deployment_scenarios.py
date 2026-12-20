@@ -126,11 +126,20 @@ def step(title: str) -> None:
 
 def write_file_mode(path: Path, content: str, mode: int = 0o600) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}")
-    with open(tmp, encoding="utf-8", newline="\n") as handle:
-        handle.write(content)
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
+    if not path.parent.is_dir():
+        raise RuntimeError(f"каталог для временного файла недоступен: {path.parent}")
+    fd, temp_name = tempfile.mkstemp(prefix=".tmp.", dir=str(path.parent))
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(content)
+        os.replace(temp_name, path)
+    except BaseException:
+        try:
+            os.unlink(temp_name)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def parse_kv(path: Path) -> dict[str, str]:
