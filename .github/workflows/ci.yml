@@ -912,7 +912,15 @@ jobs:
             sudo apt-get install -y shellcheck
           fi
           shellcheck -x scripts/deploy/*.sh scripts/backup/backup.sh scripts/backup/restore.sh scripts/ci/wait_for_stack.sh scripts/postgres/init-test-db.sh
-          systemd-analyze verify deploy/systemd/brighttodo-backup.service deploy/systemd/brighttodo-backup.timer
+          unit_tmp="$(mktemp -d)"
+          trap 'rm -rf "$unit_tmp"' EXIT
+          sed \
+            -e "s#^ExecStart=/opt/brighttodo/app/scripts/deploy/backup.sh#ExecStart=$PWD/scripts/deploy/backup.sh#" \
+            -e 's/^User=brighttodo$/User=root/' \
+            -e 's/^Group=brighttodo$/Group=root/' \
+            deploy/systemd/brighttodo-backup.service > "$unit_tmp/brighttodo-backup.service"
+          cp deploy/systemd/brighttodo-backup.timer "$unit_tmp/"
+          systemd-analyze verify "$unit_tmp/brighttodo-backup.service" "$unit_tmp/brighttodo-backup.timer"
           systemd-analyze calendar '*-*-* 03:00:00 UTC' | head -n 8
 
       - name: Run isolated deployment scenarios
