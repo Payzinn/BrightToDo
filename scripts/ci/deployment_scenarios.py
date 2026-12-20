@@ -356,20 +356,39 @@ def make_commit(builder: Path, message: str, mutate) -> str:
 
 def setup_temp_repository() -> tuple[str, dict[str, str]]:
     step("Подготовка временного Git-репозитория и тестовых версий A/B")
-    base_sha = run(
+    source_sha = run(
         ["git", "-C", str(WORKSPACE), "rev-parse", "HEAD"],
         cwd=WORKSPACE,
         check=True,
     ).stdout.strip()
-    run(["git", "clone", "--no-hardlinks", str(WORKSPACE), str(APP_DIR)], check=True)
-    run(["git", "-C", str(APP_DIR), "checkout", "--detach", base_sha], check=True)
-    run(["git", "init", "--bare", "--initial-branch=master", str(ORIGIN_DIR)], check=True)
-    run(["git", "-C", str(APP_DIR), "remote", "set-url", "origin", str(ORIGIN_DIR)], check=True)
+    archive_path = ROOT / "base.tar"
+    run(
+        [
+            "git",
+            "-C",
+            str(WORKSPACE),
+            "archive",
+            "--format=tar",
+            "-o",
+            str(archive_path),
+            source_sha,
+        ],
+        cwd=WORKSPACE,
+        check=True,
+    )
+    APP_DIR.mkdir(mode=0o755)
+    run(["tar", "-xf", str(archive_path), "-C", str(APP_DIR)], check=True)
+    run(["git", "init", "--initial-branch=master", str(APP_DIR)], check=True)
     run(["git", "-C", str(APP_DIR), "config", "user.name", "Deployment Test"], check=True)
     run(
         ["git", "-C", str(APP_DIR), "config", "user.email", "deploy-test@example.invalid"],
         check=True,
     )
+    run(["git", "-C", str(APP_DIR), "add", "-A"], check=True)
+    run(["git", "-C", str(APP_DIR), "commit", "-m", "Test base version A"], check=True)
+    base_sha = run(["git", "-C", str(APP_DIR), "rev-parse", "HEAD"], check=True).stdout.strip()
+    run(["git", "init", "--bare", "--initial-branch=master", str(ORIGIN_DIR)], check=True)
+    run(["git", "-C", str(APP_DIR), "remote", "add", "origin", str(ORIGIN_DIR)], check=True)
     run(["git", "-C", str(APP_DIR), "push", "origin", f"{base_sha}:refs/heads/master"], check=True)
     run(
         [
