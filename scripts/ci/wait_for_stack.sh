@@ -15,8 +15,8 @@ dump_logs() {
 }
 
 wait_for_postgres() {
-    local attempt cid health
-    for attempt in $(seq 1 60); do
+    local cid health
+    for _attempt in $(seq 1 60); do
         cid="$(compose ps -q postgres || true)"
         if [ -n "$cid" ]; then
             health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid" 2>/dev/null || true)"
@@ -31,8 +31,8 @@ wait_for_postgres() {
 }
 
 wait_for_migrate() {
-    local attempt cid state exit_code
-    for attempt in $(seq 1 60); do
+    local cid state exit_code
+    for _attempt in $(seq 1 60); do
         cid="$(compose ps -a -q migrate || true)"
         if [ -n "$cid" ]; then
             state="$(docker inspect --format '{{.State.Status}}' "$cid" 2>/dev/null || true)"
@@ -52,8 +52,8 @@ wait_for_migrate() {
 }
 
 wait_for_app() {
-    local attempt cid state health
-    for attempt in $(seq 1 60); do
+    local cid state health
+    for _attempt in $(seq 1 60); do
         cid="$(compose ps -q app || true)"
         if [ -n "$cid" ]; then
             state="$(docker inspect --format '{{.State.Status}}' "$cid" 2>/dev/null || true)"
@@ -73,8 +73,8 @@ wait_for_app() {
 }
 
 wait_for_caddy() {
-    local attempt cid state
-    for attempt in $(seq 1 60); do
+    local cid state
+    for _attempt in $(seq 1 60); do
         cid="$(compose ps -q caddy || true)"
         if [ -n "$cid" ]; then
             state="$(docker inspect --format '{{.State.Status}}' "$cid" 2>/dev/null || true)"

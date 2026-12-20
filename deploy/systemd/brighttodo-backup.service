@@ -1,0 +1,21 @@
+[Unit]
+Description=BrightToDo: резервная копия PostgreSQL
+Documentation=file:///opt/brighttodo/app/deploy/README.md
+Wants=docker.service
+After=docker.service network-online.target
+ConditionPathExists=/opt/brighttodo/config/.env.production
+ConditionPathExists=/opt/brighttodo/app/scripts/deploy/backup.sh
+
+[Service]
+Type=oneshot
+User=brighttodo
+Group=brighttodo
+WorkingDirectory=/opt/brighttodo/app
+Environment=BACKUP_RETENTION_DAYS=14
+ExecStart=/opt/brighttodo/app/scripts/deploy/backup.sh
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=30min
+StandardOutput=journal
+StandardError=journal

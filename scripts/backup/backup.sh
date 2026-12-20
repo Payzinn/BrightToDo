@@ -28,7 +28,8 @@ case "$retention_days" in
 esac
 
 if [ ! -d "$dest_dir" ]; then
-    mkdir -p -m 700 "$dest_dir"
+    mkdir -p "$dest_dir"
+    chmod 700 "$dest_dir"
 fi
 if [ ! -w "$dest_dir" ]; then
     echo "Ошибка: каталог резервных копий недоступен для записи: $dest_dir" >&2
