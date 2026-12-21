@@ -1681,6 +1681,32 @@ dialog.modal[open] {
     }
 }
 
+@media (min-width: 1024px) and (max-width: 1400px) {
+    body.js-ready[data-page="project"] .page-main {
+        padding-left: 10px;
+        padding-right: 10px;
+    }
+
+    .board {
+        gap: 10px;
+    }
+
+    .board-column {
+        padding-left: 6px;
+        padding-right: 6px;
+    }
+
+    .board-tasks {
+        padding-left: 0;
+        padding-right: 0;
+    }
+
+    .task-card {
+        padding-left: 8px;
+        padding-right: 8px;
+    }
+}
+
 @media (max-width: 1100px) {
     .settings-layout {
         grid-template-columns: minmax(0, 1fr);
