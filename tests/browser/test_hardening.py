@@ -386,7 +386,7 @@ def test_company_and_project_quota_messages_in_browser(browser, browser_database
             )
             assert response.status == 409
             page.locator(".alert-error").wait_for(state="visible")
-            assert "1 активных проектов" in page.content()
+            assert "1 активный проект" in page.content()
             assert "максимальное количество" in page.content()
             assert "MAX_PROJECTS_PER_COMPANY" not in page.content()
 
@@ -397,7 +397,7 @@ def test_company_and_project_quota_messages_in_browser(browser, browser_database
             )
             assert response.status == 409
             page.locator(".alert-error").wait_for(state="visible")
-            assert "1 собственных компаний" in page.content()
+            assert "1 собственная компания" in page.content()
             assert "максимальное количество" in page.content()
             assert "MAX_OWNED_COMPANIES" not in page.content()
     finally:
@@ -436,9 +436,10 @@ def test_task_quota_limit_blocks_create_in_browser(browser, browser_database_url
             error_box = dialog.locator("[data-task-create-error]")
             error_box.wait_for(state="visible")
             text = error_box.inner_text()
-            assert "1 активных задач" in text
+            assert "1 активная задача" in text
             assert "максимальное количество" in text
             assert "MAX_ACTIVE_TASKS_PER_BOARD" not in text
+            assert dialog.locator("[data-task-create-submit]").is_disabled()
             assert page.locator(".task-card").count() == 1
     finally:
         server.stop()
@@ -481,13 +482,34 @@ def test_task_create_rejection_preserves_draft_values(browser, browser_database_
             assert dialog.locator("[data-task-create-title]").input_value() == title
             assert dialog.locator("[data-task-create-description]").input_value() == description
             assert dialog.locator("[data-task-create-priority]").input_value() == "high"
-            assert not dialog.locator("[data-task-create-submit]").is_disabled()
+            assert dialog.locator("[data-task-create-submit]").is_disabled()
             assert page.locator(".task-card", has_text=title).count() == 0
-            page.keyboard.press("Escape")
-            confirm = page.locator(".confirm-modal")
-            confirm.wait_for(state="visible")
-            confirm.get_by_role("button", name="Закрыть без сохранения").click()
+
+            # Освобождение лимита другим действием возвращает возможность повтора.
+            with support.api_session(server.base_url, email) as (client, csrf):
+                existing_id = project["tasks"][0]["id"]
+                archived = client.post(
+                    f"/api/v1/tasks/{existing_id}/archive",
+                    headers={"X-CSRF-Token": csrf},
+                    json={"expected_task_version": 1},
+                )
+                assert archived.status_code == 200, archived.text
+            page.wait_for_function("""() => document.querySelectorAll('.task-card').length === 0""")
+            dialog.locator("[data-task-create-submit]").wait_for(state="visible")
+            page.wait_for_function(
+                """() => !document.querySelector('[data-task-create-submit]').disabled"""
+            )
+            with page.expect_response(
+                lambda response: (
+                    response.request.method == "POST"
+                    and response.url.endswith(f"/api/v1/projects/{project['project_id']}/tasks")
+                )
+            ) as response_info:
+                dialog.locator("[data-task-create-submit]").click()
+            assert response_info.value.status == 201
             dialog.wait_for(state="hidden")
+            support.wait_card_title(page, response_info.value.json()["id"], title)
+            assert page.locator(".task-card", has_text=title).count() == 1
     finally:
         server.stop()
 

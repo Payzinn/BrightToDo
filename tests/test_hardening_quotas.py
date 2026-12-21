@@ -143,7 +143,7 @@ def test_company_quota_owned_membership_acceptance_deletion_and_transfer(
             a_company_2 = await _create_company(client_a, csrf_a, "A Two")
             third_a = await _create_company_raw(client_a, csrf_a, "A Three")
             assert third_a.status_code == 409
-            assert "2 собственных компаний" in third_a.text
+            assert "2 собственные компании" in third_a.text
             assert "MAX_OWNED_COMPANIES" not in third_a.text
             assert len(await _owned_companies(project_database, owner_a.id)) == 2
 
@@ -288,7 +288,7 @@ def test_project_quota_archive_restore_edit_lowering_isolation_and_permissions(
             assert third.status_code == 409
             payload = third.json()
             assert payload["code"] == "project_quota_exceeded"
-            assert "2 активных проектов" in payload["detail"]
+            assert "2 активных проекта" in payload["detail"]
             assert "MAX_PROJECTS_PER_COMPANY" not in payload["detail"]
 
             # Чужая компания не раскрывает сведения о квоте.
@@ -428,7 +428,7 @@ def test_task_quota_active_only_operations_restore_board_isolation_and_concurren
             )
             assert blocked.status_code == 409
             assert blocked.json()["code"] == "task_quota_exceeded"
-            assert "2 активных задач" in blocked.json()["detail"]
+            assert "2 активные задачи" in blocked.json()["detail"]
             assert "MAX_ACTIVE_TASKS_PER_BOARD" not in blocked.json()["detail"]
             assert (
                 await _count(project_database, Task, Task.board_id == uuid.UUID(board["id"])) == 2
@@ -596,7 +596,7 @@ def test_invitation_quota_counts_only_active_and_allows_revoke_expire_use(
             second = await _create_invitation(client, csrf, company_id, viewer_role.id)
             blocked = await _create_invitation_raw(client, csrf, company_id, viewer_role.id)
             assert blocked.status_code == 409
-            assert "2 действующих приглашений" in blocked.text
+            assert "2 действующих приглашения" in blocked.text
             assert "MAX_ACTIVE_INVITATIONS_PER_COMPANY" not in blocked.text
             assert len(await _invitations(project_database, company_id)) == 2
 

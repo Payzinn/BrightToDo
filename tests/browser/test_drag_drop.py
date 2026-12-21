@@ -120,14 +120,25 @@ def test_drag_blocked_by_filters_and_409_does_not_retry(
         "() => document.querySelectorAll('.task-card:not(.is-filtered)').length === 1"
     )
     requests.clear()
+    assert page.locator(".task-card [data-drag-handle]").count() == 0
+    assert page.locator('.task-card[data-can-drag="true"]').count() == 0
     card = support.card_locator(page, workspace.task_move_id)
-    grip = card.locator("[data-drag-handle]").bounding_box()
+    assert card.get_attribute("data-can-drag") == "false"
+    cursor = card.evaluate("element => getComputedStyle(element).cursor")
+    assert cursor not in {"grab", "grabbing"}, cursor
+    column_handles = page.locator("[data-column-drag-handle]")
+    for index in range(column_handles.count()):
+        handle = column_handles.nth(index)
+        assert handle.is_hidden()
+        assert handle.is_disabled()
+        assert handle.get_attribute("data-can-drag") == "false"
+    title_box = card.locator(".task-card-title").bounding_box()
     target_column = page.locator(
         f'.board-column[data-column-id="{workspace.progress_id}"]'
     ).bounding_box()
-    assert grip is not None and target_column is not None
-    start_x = grip["x"] + grip["width"] / 2
-    start_y = grip["y"] + grip["height"] / 2
+    assert title_box is not None and target_column is not None
+    start_x = title_box["x"] + title_box["width"] / 2
+    start_y = title_box["y"] + title_box["height"] / 2
     page.mouse.move(start_x, start_y)
     page.mouse.down()
     page.mouse.move(start_x + 20, start_y + 8, steps=3)
@@ -137,16 +148,22 @@ def test_drag_blocked_by_filters_and_409_does_not_retry(
         steps=8,
     )
     page.wait_for_timeout(150)
-    toast = support.wait_toast(page, "Фильтры активны")
-    assert "перетаскивание" in toast.lower()
     assert page.locator(".drag-ghost").count() == 0
     page.mouse.up()
     page.wait_for_timeout(200)
+    if page.locator("#task-detail-dialog").is_visible():
+        page.keyboard.press("Escape")
+        page.locator("#task-detail-dialog").wait_for(state="hidden")
     assert _move_requests(requests) == []
     page.locator("[data-filter-reset]").click()
     page.wait_for_function(
         "() => document.querySelectorAll('.task-card:not(.is-filtered)').length === 3"
     )
+    assert page.locator('.task-card[data-can-drag="true"]').count() == 3
+    assert page.locator(".task-card [data-drag-handle]").count() == 3
+    assert card.get_attribute("data-can-drag") == "true"
+    assert card.locator("[data-drag-handle]").count() == 1
+    assert page.locator("[data-column-drag-handle]:visible").count() == 4
 
     # Deterministic HTTP 409 from move: one POST, reload, no automatic retry.
     move_hits: list[str] = []
