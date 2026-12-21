@@ -226,7 +226,20 @@
                                 {% if entry.changes %}
                                     <div class="history-changes">
                                         {% for label, value in entry.changes %}
-                                            <span class="history-change">{{ label }}: {{ value }}</span>
+                                            {% if value|length > 160 %}
+                                                <div class="history-change history-change-expandable">
+                                                    <details class="history-change-details">
+                                                        <summary>
+                                                            <span class="history-change-preview">{{ label }}: {{ value[:160] }}…</span>
+                                                            <span class="history-expand-open">Показать полностью</span>
+                                                            <span class="history-expand-close">Свернуть</span>
+                                                        </summary>
+                                                        <span class="history-change-full">{{ label }}: {{ value }}</span>
+                                                    </details>
+                                                </div>
+                                            {% else %}
+                                                <span class="history-change">{{ label }}: {{ value }}</span>
+                                            {% endif %}
                                         {% endfor %}
                                     </div>
                                 {% endif %}

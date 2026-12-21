@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_max_active_tasks_per_board
+from app.core.text import pluralize_ru
 from app.modules.boards.models import Board, BoardColumn
 from app.modules.companies.exceptions import (
     CompanyError,
@@ -419,8 +420,11 @@ async def create_task(
         )
         max_active_tasks = get_max_active_tasks_per_board()
         if active_tasks >= max_active_tasks:
+            tasks_word = pluralize_ru(
+                max_active_tasks, "активная задача", "активные задачи", "активных задач"
+            )
             raise CompanyError(
-                f"На доске уже {max_active_tasks} активных задач — это максимальное количество. "
+                f"На доске уже {max_active_tasks} {tasks_word} — это максимальное количество. "
                 "Архивируйте или удалите существующие задачи, чтобы добавить новую.",
                 status_code=409,
                 details={"code": "task_quota_exceeded"},
@@ -676,8 +680,11 @@ async def restore_task(
     )
     max_active_tasks = get_max_active_tasks_per_board()
     if active_tasks >= max_active_tasks:
+        tasks_word = pluralize_ru(
+            max_active_tasks, "активная задача", "активные задачи", "активных задач"
+        )
         raise CompanyError(
-            f"Нельзя восстановить задачу: на доске уже {max_active_tasks} активных задач. "
+            f"Нельзя восстановить задачу: на доске уже {max_active_tasks} {tasks_word}. "
             "Архивируйте или удалите другие задачи.",
             status_code=409,
             details={"code": "task_quota_exceeded"},

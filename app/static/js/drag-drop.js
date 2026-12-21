@@ -589,6 +589,9 @@ export function initTaskDragAndDrop({
         if (!card || !boardEl.contains(card)) {
             return;
         }
+        if (card.dataset.canDrag !== "true") {
+            return;
+        }
         const interactive = target.closest(INTERACTIVE_SELECTOR);
         if (interactive) {
             const isTaskTitleLink =
@@ -935,6 +938,13 @@ export function initColumnDragAndDrop({
         }
         const handle = target.closest("[data-column-drag-handle]");
         if (!handle || !boardEl.contains(handle)) {
+            return;
+        }
+        if (
+            handle.hidden ||
+            handle.disabled ||
+            handle.dataset.canDrag !== "true"
+        ) {
             return;
         }
         const columnEl = handle.closest(".board-column");

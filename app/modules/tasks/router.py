@@ -120,8 +120,7 @@ def _format_history_changes(
         elif key in ("completed_at", "archived_at"):
             text = _format_change_date(value)
         elif key == "description":
-            raw = str(value) if value is not None else "—"
-            text = raw if len(raw) <= 80 else f"{raw[:77]}…"
+            text = str(value) if value is not None else "—"
         elif value is None or value == "":
             text = "—"
         else:

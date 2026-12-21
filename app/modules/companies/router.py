@@ -39,6 +39,7 @@ from app.modules.companies.invitations import (
 from app.modules.companies.permissions import (
     PERMISSION_GROUPS,
     Permission,
+    PermissionGroup,
     permissions_are_strict_subset,
 )
 from app.modules.companies.schemas import (
@@ -78,6 +79,72 @@ router = APIRouter()
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 INVITATION_COOKIE_MAX_AGE = int(INVITATION_TTL.total_seconds())
+
+_PERMISSION_DEFINITIONS = {
+    definition.key: definition for group in PERMISSION_GROUPS for definition in group.permissions
+}
+
+
+def _build_permission_display_groups() -> tuple[PermissionGroup, ...]:
+    keys_by_group = (
+        (
+            "company",
+            "Компания",
+            (
+                Permission.COMPANY_VIEW,
+                Permission.COMPANY_EDIT,
+                Permission.ROLE_VIEW,
+                Permission.ROLE_CREATE,
+                Permission.ROLE_EDIT,
+                Permission.ROLE_DELETE,
+            ),
+        ),
+        (
+            "members",
+            "Участники",
+            (
+                Permission.MEMBER_VIEW,
+                Permission.MEMBER_INVITE,
+                Permission.MEMBER_REMOVE,
+                Permission.MEMBER_ASSIGN_ROLE,
+            ),
+        ),
+        (
+            "projects",
+            "Проекты",
+            (
+                Permission.PROJECT_VIEW,
+                Permission.PROJECT_CREATE,
+                Permission.PROJECT_EDIT,
+                Permission.PROJECT_DELETE,
+            ),
+        ),
+        (
+            "tasks",
+            "Задачи",
+            (
+                Permission.TASK_VIEW,
+                Permission.TASK_CREATE,
+                Permission.TASK_EDIT,
+                Permission.TASK_DELETE,
+                Permission.TASK_ASSIGN,
+                Permission.TASK_MOVE,
+                Permission.TASK_MOVE_ASSIGNED,
+                Permission.TASK_COMMENT,
+            ),
+        ),
+    )
+    return tuple(
+        PermissionGroup(
+            key=key,
+            title=title,
+            permissions=tuple(_PERMISSION_DEFINITIONS[permission] for permission in permissions),
+        )
+        for key, title, permissions in keys_by_group
+    )
+
+
+PERMISSION_DISPLAY_GROUPS = _build_permission_display_groups()
 CREATED_INVITATION_COOKIE_MAX_AGE = 120
 
 COMPANY_SUCCESS_MESSAGES: dict[str, str] = {
@@ -415,6 +482,7 @@ async def company_page(
             "can_assign_role": can_assign_role,
             "can_remove_member": can_remove_member,
             "can_view_roles": can_view_roles,
+            "permission_groups": PERMISSION_DISPLAY_GROUPS,
             "can_create_role": access.can(Permission.ROLE_CREATE.value),
             "can_edit_role": access.can(Permission.ROLE_EDIT.value),
             "can_delete_role": access.can(Permission.ROLE_DELETE.value),
@@ -526,7 +594,7 @@ async def role_new_page(
             "company": access.company,
             "role": None,
             "selected_permissions": frozenset(),
-            "permission_groups": PERMISSION_GROUPS,
+            "permission_groups": PERMISSION_DISPLAY_GROUPS,
             "form_name": "",
             **nav_context,
         },
@@ -588,7 +656,7 @@ async def role_edit_page(
             "company": access.company,
             "role": role,
             "selected_permissions": role.permissions,
-            "permission_groups": PERMISSION_GROUPS,
+            "permission_groups": PERMISSION_DISPLAY_GROUPS,
             "form_name": role.name,
             **nav_context,
         },

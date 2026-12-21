@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_max_projects_per_company
+from app.core.text import pluralize_ru
 from app.modules.boards.models import Board, BoardColumn
 from app.modules.companies.exceptions import (
     CompanyError,
@@ -91,8 +92,11 @@ async def create_project(
         active_projects = await _count_active_projects(db, fresh_access.company.id)
         max_projects = get_max_projects_per_company()
         if active_projects >= max_projects:
+            projects_word = pluralize_ru(
+                max_projects, "активный проект", "активных проекта", "активных проектов"
+            )
             raise CompanyError(
-                f"В компании уже {max_projects} активных проектов — это максимальное "
+                f"В компании уже {max_projects} {projects_word} — это максимальное "
                 "количество. Архивируйте или удалите проект, чтобы создать новый.",
                 status_code=409,
                 details={"code": "project_quota_exceeded"},
@@ -307,9 +311,12 @@ async def restore_project(db: AsyncSession, access: ProjectAccess) -> Project:
     active_projects = await _count_active_projects(db, fresh_access.project.company_id)
     max_projects = get_max_projects_per_company()
     if active_projects >= max_projects:
+        projects_word = pluralize_ru(
+            max_projects, "активный проект", "активных проекта", "активных проектов"
+        )
         raise CompanyError(
-            f"Нельзя восстановить проект: в компании уже {max_projects} активных проектов. "
-            "Архивируйте или удалите другой проект.",
+            "Нельзя восстановить проект: в компании уже "
+            f"{max_projects} {projects_word}. Архивируйте или удалите другой проект.",
             status_code=409,
             details={"code": "project_quota_exceeded"},
         )

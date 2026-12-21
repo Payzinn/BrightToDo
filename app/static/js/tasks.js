@@ -61,6 +61,7 @@ export function initTaskUI(app) {
     let detailDirty = false;
     let beforeUnloadBound = false;
     let createBusy = false;
+    let createQuotaBlocked = false;
     let detailRequest = null;
     let historyRequest = null;
     let archiveRequest = null;
@@ -168,6 +169,7 @@ export function initTaskUI(app) {
         }
         createDirty = false;
         createBusy = false;
+        createQuotaBlocked = false;
         setInlineError(createError, "");
         if (createSubmit) {
             createSubmit.disabled = false;
@@ -185,6 +187,7 @@ export function initTaskUI(app) {
         }
         createDirty = false;
         createBusy = false;
+        createQuotaBlocked = false;
         updateBeforeUnload();
         if (createForm) {
             createForm.reset();
@@ -292,12 +295,25 @@ export function initTaskUI(app) {
                 showToast("Задача создана.", { type: "success" });
             } catch (error) {
                 createBusy = false;
-                if (createSubmit) {
-                    createSubmit.disabled = false;
-                }
                 if (error instanceof ApiError && error.status === 401) {
+                    if (createSubmit) {
+                        createSubmit.disabled = false;
+                    }
                     redirectToLogin();
                     return;
+                }
+                const quotaExceeded =
+                    error instanceof ApiError &&
+                    error.status === 409 &&
+                    error.data &&
+                    error.data.code === "task_quota_exceeded";
+                if (quotaExceeded) {
+                    createQuotaBlocked = true;
+                    if (createSubmit) {
+                        createSubmit.disabled = true;
+                    }
+                } else if (createSubmit) {
+                    createSubmit.disabled = false;
                 }
                 setInlineError(
                     createError,
@@ -986,7 +1002,7 @@ export function initTaskUI(app) {
         }
     };
 
-    const formatChangeValue = (key, value, eventType) => {
+    const formatChangeValue = (key, value) => {
         if (key === "position") {
             return null;
         }
@@ -1013,11 +1029,7 @@ export function initTaskUI(app) {
             return formatDateTime(String(value));
         }
         if (key === "description") {
-            const raw = String(value);
-            if (eventType === "created") {
-                return raw.length > 60 ? `${raw.slice(0, 57)}…` : raw;
-            }
-            return "изменено";
+            return String(value);
         }
         if (typeof value === "boolean") {
             return value ? "да" : "нет";
@@ -1067,14 +1079,42 @@ export function initTaskUI(app) {
             if (keys.length > 0) {
                 const changesWrap = createElement("div", "history-changes");
                 for (const key of keys) {
-                    const value = formatChangeValue(key, changes[key], event.event_type);
+                    const value = formatChangeValue(key, changes[key]);
                     if (value === null) {
                         continue;
                     }
                     const label = CHANGE_LABELS[key] || key;
-                    changesWrap.append(
-                        createElement("span", "history-change", `${label}: ${value}`),
+                    const fullText = `${label}: ${value}`;
+                    if (String(value).length <= 160) {
+                        changesWrap.append(createElement("span", "history-change", fullText));
+                        continue;
+                    }
+                    const change = createElement("div", "history-change history-change-expandable");
+                    const preview = createElement(
+                        "span",
+                        "history-change-preview",
+                        `${label}: ${String(value).slice(0, 160)}…`,
                     );
+                    const full = createElement("span", "history-change-full", fullText);
+                    full.hidden = true;
+                    const toggle = createElement(
+                        "button",
+                        "link-button history-toggle",
+                        "Показать полностью",
+                    );
+                    toggle.type = "button";
+                    toggle.setAttribute("aria-expanded", "false");
+                    toggle.addEventListener("click", () => {
+                        const expanded = toggle.getAttribute("aria-expanded") === "true";
+                        const nextExpanded = !expanded;
+                        toggle.setAttribute("aria-expanded", nextExpanded ? "true" : "false");
+                        toggle.textContent = nextExpanded ? "Свернуть" : "Показать полностью";
+                        preview.hidden = nextExpanded;
+                        full.hidden = !nextExpanded;
+                        change.classList.toggle("is-expanded", nextExpanded);
+                    });
+                    change.append(preview, full, toggle);
+                    changesWrap.append(change);
                 }
                 if (changesWrap.childElementCount > 0) {
                     content.append(changesWrap);
@@ -1389,6 +1429,13 @@ export function initTaskUI(app) {
     };
 
     const handleBoardSync = ({ changedTaskIds, removedTaskIds, permissionsChanged }) => {
+        if (createQuotaBlocked && removedTaskIds && removedTaskIds.size > 0) {
+            createQuotaBlocked = false;
+            if (createSubmit) {
+                createSubmit.disabled = false;
+            }
+            setInlineError(createError, "");
+        }
         if (!detailState || !detailDialog || !detailDialog.open || !detailState.taskId) {
             return;
         }

@@ -15,6 +15,7 @@ from app.core.config import (
     get_max_owned_companies,
 )
 from app.core.security import hash_password, verify_password
+from app.core.text import pluralize_ru
 from app.modules.auth.rate_limit import LoginRateLimiter
 from app.modules.auth.service import EmailAlreadyRegisteredError, is_email_unique_violation
 from app.modules.companies.exceptions import (
@@ -357,8 +358,14 @@ async def create_company(db: AsyncSession, *, owner: User, data: CompanyData) ->
         )
         max_owned_companies = get_max_owned_companies()
         if owned_companies >= max_owned_companies:
+            companies_word = pluralize_ru(
+                max_owned_companies,
+                "собственная компания",
+                "собственные компании",
+                "собственных компаний",
+            )
             raise CompanyError(
-                f"У вас уже {max_owned_companies} собственных компаний — это максимальное "
+                f"У вас уже {max_owned_companies} {companies_word} — это максимальное "
                 "количество. Удалите ненужную компанию или передайте её другому владельцу.",
                 status_code=409,
                 details={"code": "company_quota_exceeded"},
@@ -1061,9 +1068,15 @@ async def transfer_ownership(
     )
     max_owned_companies = get_max_owned_companies()
     if recipient_owned_companies >= max_owned_companies:
+        companies_word = pluralize_ru(
+            max_owned_companies,
+            "собственная компания",
+            "собственные компании",
+            "собственных компаний",
+        )
         raise CompanyError(
             "Нельзя передать владение: у участника уже "
-            f"{max_owned_companies} собственных компаний — это максимальное количество.",
+            f"{max_owned_companies} {companies_word} — это максимальное количество.",
             status_code=409,
             details={"code": "company_quota_exceeded"},
         )
@@ -1200,8 +1213,14 @@ async def create_invitation(
         )
         max_active_invitations = get_max_active_invitations_per_company()
         if active_invitations >= max_active_invitations:
+            invitations_word = pluralize_ru(
+                max_active_invitations,
+                "действующее приглашение",
+                "действующих приглашения",
+                "действующих приглашений",
+            )
             raise CompanyError(
-                f"В компании уже {max_active_invitations} действующих приглашений. "
+                f"В компании уже {max_active_invitations} {invitations_word}. "
                 "Отзовите ненужные или дождитесь окончания их срока действия.",
                 status_code=409,
                 details={"code": "invitation_quota_exceeded"},

@@ -42,8 +42,11 @@
         <fieldset class="permission-groups">
             <legend>Разрешения</legend>
             {% for group in permission_groups %}
-                <div class="permission-group">
-                    <h3>{{ group.title }}</h3>
+                <details class="permission-group" open>
+                    <summary>
+                        <span class="permission-group-title">{{ group.title }}</span>
+                        <span class="permission-group-count">{{ group.permissions|length }}</span>
+                    </summary>
                     <div class="checkbox-list">
                         {% for definition in group.permissions %}
                             {% set key = definition.key.value %}
@@ -61,7 +64,7 @@
                             </label>
                         {% endfor %}
                     </div>
-                </div>
+                </details>
             {% endfor %}
         </fieldset>
 

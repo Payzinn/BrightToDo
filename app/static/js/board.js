@@ -238,6 +238,8 @@ export function initProjectBoard() {
     const cardElements = new Map();
     const columnElements = new Map();
 
+    const canDragNow = (task) => canDragTask(task) && !(filters && filters.isActive());
+
     const snapshotCardState = (task) => ({
         title: task.title,
         priority: task.priority || "normal",
@@ -246,7 +248,7 @@ export function initProjectBoard() {
         assignee_label: task.assignee_label || null,
         completed_at: task.completed_at || null,
         overdue: isTaskOverdue(task, state.today),
-        canDrag: canDragTask(task),
+        canDrag: canDragNow(task),
         pending: state.pendingTaskIds.has(task.id),
     });
 
@@ -336,7 +338,7 @@ export function initProjectBoard() {
                 card.dataset[key] = value;
             }
         }
-        const canDrag = canDragTask(task);
+        const canDrag = canDragNow(task);
         const dragValue = canDrag ? "true" : "false";
         if (card.dataset.canDrag !== dragValue) {
             card.dataset.canDrag = dragValue;
@@ -344,7 +346,7 @@ export function initProjectBoard() {
     };
 
     const createTaskCard = (task) => {
-        const canDrag = canDragTask(task);
+        const canDrag = canDragNow(task);
         const classes = [
             "task-card",
             `priority-border-${task.priority || "normal"}`,
@@ -460,6 +462,7 @@ export function initProjectBoard() {
             const handle = createElement("button", "icon-button column-drag-handle");
             handle.type = "button";
             handle.dataset.columnDragHandle = "";
+            handle.dataset.canDrag = "true";
             handle.setAttribute(
                 "aria-label",
                 `Перетащить колонку ${column.name}. Стрелки влево и вправо перемещают колонку`,
@@ -758,6 +761,9 @@ export function initProjectBoard() {
         }
         const active = filters.isActive();
         const todayIso = state.today || localTodayIso();
+        if (workspace instanceof HTMLElement) {
+            workspace.dataset.filtersActive = active ? "true" : "false";
+        }
         let totalCount = 0;
         let visibleCount = 0;
         for (const column of state.columns) {
@@ -779,6 +785,24 @@ export function initProjectBoard() {
                     if (card.classList.contains("is-filtered") !== shouldHide) {
                         card.classList.toggle("is-filtered", shouldHide);
                     }
+                    updateTaskCard(card, task, todayIso, false);
+                }
+            }
+            const dragHandle = columnEl.querySelector("[data-column-drag-handle]");
+            if (dragHandle instanceof HTMLElement) {
+                const dragAllowed = canManageColumns() && !active;
+                const dragValue = dragAllowed ? "true" : "false";
+                if (dragHandle.dataset.canDrag !== dragValue) {
+                    dragHandle.dataset.canDrag = dragValue;
+                }
+                if (dragHandle.hidden !== !dragAllowed) {
+                    dragHandle.hidden = !dragAllowed;
+                }
+                if (
+                    dragHandle instanceof HTMLButtonElement &&
+                    dragHandle.disabled !== !dragAllowed
+                ) {
+                    dragHandle.disabled = !dragAllowed;
                 }
             }
             const countElement = columnEl.querySelector("[data-column-count]");
@@ -1148,18 +1172,28 @@ export function initProjectBoard() {
         if (!(element instanceof HTMLElement)) {
             return;
         }
+        const sameKind = (element.dataset.syncKind || "") === kind;
+        if (!message) {
+            if (statusAutoHideTimer) {
+                window.clearTimeout(statusAutoHideTimer);
+                statusAutoHideTimer = null;
+            }
+            element.hidden = true;
+            element.textContent = "";
+            element.dataset.syncKind = "";
+            return;
+        }
+        if (!element.hidden && sameKind && element.textContent === message) {
+            return;
+        }
         if (statusAutoHideTimer) {
             window.clearTimeout(statusAutoHideTimer);
             statusAutoHideTimer = null;
         }
         element.classList.remove("is-restored", "is-offline");
-        if (!message) {
-            element.hidden = true;
-            element.textContent = "";
-            return;
-        }
         element.hidden = false;
         element.textContent = message;
+        element.dataset.syncKind = kind;
         if (kind === "restored") {
             element.classList.add("is-restored");
         } else if (kind === "offline") {
@@ -1171,6 +1205,7 @@ export function initProjectBoard() {
                 if (element.isConnected) {
                     element.hidden = true;
                     element.textContent = "";
+                    element.dataset.syncKind = "";
                 }
             }, autoHide);
         }

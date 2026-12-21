@@ -208,19 +208,38 @@
         </div>
         <ul class="item-list">
             {% for role in roles %}
-                <li class="item-row">
-                    <div>
+                <li class="item-row role-row">
+                    <div class="role-info">
                         <div class="item-title">
                             {{ role.name }}
                             {% if role.is_system %}<span class="badge">системная</span>{% endif %}
                         </div>
-                        <div class="muted">
-                            {% if role.permission_labels %}
-                                {{ role.permission_labels|join(", ") }}
-                            {% else %}
-                                Без разрешений
-                            {% endif %}
-                        </div>
+                        {% if role.permission_labels %}
+                            <details class="role-permissions">
+                                <summary>
+                                    <span class="role-permissions-open">Показать права ({{ role.permission_labels|length }})</span>
+                                    <span class="role-permissions-close">Свернуть</span>
+                                </summary>
+                                <div class="role-permission-groups">
+                                    {% for group in permission_groups %}
+                                        {% set ns = namespace(labels=[]) %}
+                                        {% for definition in group.permissions %}
+                                            {% if definition.key.value in role.permissions %}
+                                                {% set ns.labels = ns.labels + [definition.label] %}
+                                            {% endif %}
+                                        {% endfor %}
+                                        {% if ns.labels %}
+                                            <div class="role-permission-group">
+                                                <div class="role-permission-group-title">{{ group.title }}</div>
+                                                <div class="role-permission-group-list">{{ ns.labels|join(", ") }}</div>
+                                            </div>
+                                        {% endif %}
+                                    {% endfor %}
+                                </div>
+                            </details>
+                        {% else %}
+                            <div class="muted">Без разрешений</div>
+                        {% endif %}
                     </div>
                     {% if can_edit_role and role.system_key != "owner" %}
                         <div class="row-actions">

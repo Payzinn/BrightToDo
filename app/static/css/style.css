@@ -98,6 +98,7 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
+    min-height: 0;
 }
 
 .project-bar {
@@ -342,6 +343,57 @@
 
 .board-workspace {
     min-width: 0;
+    min-height: 0;
+}
+
+body.js-ready[data-page="project"] .app-frame {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+}
+
+body.js-ready[data-page="project"] .page-main {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    padding-bottom: 16px;
+}
+
+body.js-ready[data-page="project"] .project-workspace {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+body.js-ready[data-page="project"] .project-bar,
+body.js-ready[data-page="project"] .archive-banner,
+body.js-ready[data-page="project"] .board-toolbar,
+body.js-ready[data-page="project"] .filter-status {
+    flex: 0 0 auto;
+}
+
+body.js-ready[data-page="project"] .board-workspace {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+}
+
+body.js-ready[data-page="project"] .board-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+body.js-ready[data-page="project"] .board {
+    height: 100%;
+    min-height: 0;
+    align-items: stretch;
+}
+
+body.js-ready[data-page="project"] .board-column {
+    height: 100%;
+    max-height: none;
+    min-height: 0;
 }
 
 .board-scroll {
@@ -490,6 +542,11 @@
     border-radius: var(--radius-md);
 }
 
+.column-drag-handle[data-can-drag="false"],
+.column-drag-handle:disabled {
+    cursor: default;
+}
+
 .empty-add-task,
 .column-add-task {
     width: 100%;
@@ -536,10 +593,18 @@
     border-left-width: 4px;
     border-radius: 10px;
     box-shadow: 0 1px 2px rgb(15 23 42 / 5%);
-    cursor: grab;
+    cursor: default;
     touch-action: pan-x pan-y;
     user-select: none;
     transition: box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.task-card[data-can-drag="true"] {
+    cursor: grab;
+}
+
+.task-card[data-can-drag="true"]:active {
+    cursor: grabbing;
 }
 
 .task-card:hover {
@@ -1323,12 +1388,78 @@ dialog.modal[open] {
 }
 
 .history-change {
+    display: inline-block;
+    max-width: 100%;
     padding: 1px 6px;
     font-size: 0.72rem;
     color: var(--color-text-secondary);
     background: var(--color-background);
     border-radius: 6px;
     overflow-wrap: anywhere;
+}
+
+.history-change-expandable {
+    display: block;
+    padding: 5px 8px;
+    line-height: 1.45;
+}
+
+.history-change-details > summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+    list-style: none;
+    cursor: pointer;
+}
+
+.history-change-details > summary::-webkit-details-marker {
+    display: none;
+}
+
+.history-change-preview,
+.history-change-full {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.history-change-full {
+    display: block;
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid var(--color-border);
+    color: var(--color-text);
+}
+
+.history-expand-open,
+.history-expand-close,
+.history-toggle {
+    font-size: 0.72rem;
+}
+
+.history-expand-open,
+.history-expand-close {
+    font-weight: 600;
+    color: var(--color-primary);
+}
+
+.history-expand-close {
+    display: none;
+}
+
+.history-change-details[open] .history-expand-open,
+.history-change-details[open] .history-change-preview {
+    display: none;
+}
+
+.history-change-details[open] .history-expand-close {
+    display: inline;
+}
+
+.history-toggle {
+    min-height: 24px;
+    padding: 0 4px;
+    vertical-align: baseline;
 }
 
 .archive-list {
@@ -1534,6 +1665,22 @@ dialog.modal[open] {
 
 /* ---------- Responsive ---------- */
 
+@media (min-width: 1024px) {
+    .board-column {
+        flex: 1 1 240px;
+        width: auto;
+        min-width: 240px;
+        max-width: 340px;
+    }
+
+    .column-drop-placeholder {
+        flex: 1 1 240px;
+        width: auto;
+        min-width: 240px;
+        max-width: 340px;
+    }
+}
+
 @media (max-width: 1100px) {
     .settings-layout {
         grid-template-columns: minmax(0, 1fr);
@@ -1592,8 +1739,16 @@ dialog.modal[open] {
     }
 
     .project-menu-toggle {
-        width: 40px;
-        height: 40px;
+        width: 44px;
+        height: 44px;
+    }
+
+    .sync-status {
+        top: 10px;
+        right: 10px;
+        max-width: calc(100vw - 190px);
+        padding: 4px 9px;
+        font-size: 0.72rem;
     }
 
     .label-desktop {
@@ -1726,8 +1881,8 @@ dialog.modal[open] {
 
     .column-drag-handle,
     .column-menu > summary {
-        width: 36px;
-        height: 36px;
+        width: 44px;
+        height: 44px;
     }
 
     .task-card {
@@ -1735,13 +1890,37 @@ dialog.modal[open] {
     }
 
     .drag-grip,
-    .card-menu-toggle {
-        width: 34px;
-        height: 34px;
+    .card-menu-toggle,
+    .task-edit-button {
+        width: 44px;
+        height: 44px;
     }
 
     .task-card-top {
-        min-height: 34px;
+        min-height: 44px;
+    }
+
+    .task-card-title {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+    }
+
+    .column-add-task,
+    .empty-add-task {
+        min-height: 44px;
+        padding: 10px 8px;
+    }
+
+    .inline-property-form input,
+    .inline-property-form select {
+        min-height: 44px;
+        font-size: 1rem;
+    }
+
+    .menu-item {
+        min-height: 44px;
+        padding: 10px 12px;
     }
 
     .task-card-meta {
@@ -1790,7 +1969,15 @@ dialog.modal[open] {
 
     .task-page-link {
         display: inline-flex;
-        min-height: 36px;
+        min-height: 44px;
+        align-items: center;
+    }
+
+    .role-permissions > summary,
+    .permission-group > summary,
+    .history-change-details > summary,
+    .history-toggle {
+        min-height: 44px;
         align-items: center;
     }
 
@@ -1852,5 +2039,37 @@ dialog.modal[open] {
 
     .task-card-top {
         min-height: 44px;
+    }
+
+    .task-card-title {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+    }
+
+    .column-add-task,
+    .empty-add-task {
+        min-height: 44px;
+        padding: 10px 8px;
+    }
+
+    .inline-property-form input,
+    .inline-property-form select {
+        min-height: 44px;
+        font-size: 1rem;
+    }
+
+    .menu-item {
+        min-height: 44px;
+        padding: 10px 12px;
+    }
+
+    .task-page-link,
+    .role-permissions > summary,
+    .permission-group > summary,
+    .history-change-details > summary,
+    .history-toggle {
+        min-height: 44px;
+        align-items: center;
     }
 }
