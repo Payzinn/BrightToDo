@@ -1181,14 +1181,17 @@ export function initTaskUI(app) {
 
     const applyServerTaskToDetail = (serverTask) => {
         const previous = detailState?.task || {};
+        const assigneeMemberId = serverTask.assignee_member_id || null;
         const normalized = {
             ...previous,
             ...serverTask,
             description: serverTask.description ?? "",
-            assignee_label:
-                app.memberLabel(serverTask.assignee_member_id) ||
-                serverTask.assignee_label ||
-                null,
+            assignee_label: assigneeMemberId
+                ? app.memberLabel(assigneeMemberId) ||
+                  serverTask.assignee_label ||
+                  previous.assignee_label ||
+                  null
+                : null,
             completed_at: serverTask.completed_at || null,
             archived_at: serverTask.archived_at || null,
         };
@@ -1642,7 +1645,10 @@ export function initTaskUI(app) {
                     priority: task.priority,
                     due_date: task.due_date || null,
                     assignee_member_id: task.assignee_member_id || null,
-                    assignee_label: app.memberLabel(task.assignee_member_id),
+                    assignee_label:
+                        app.memberLabel(task.assignee_member_id) ||
+                        boardTask.assignee_label ||
+                        null,
                     column_id: task.column_id,
                     position: task.position,
                     version: task.version,

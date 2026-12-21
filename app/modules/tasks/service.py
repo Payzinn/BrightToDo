@@ -40,6 +40,7 @@ from app.modules.users.models import User
 MAX_DB_INTEGER = 2_147_483_647
 DEFAULT_EVENT_PAGE_SIZE = 20
 MAX_EVENT_PAGE_SIZE = 100
+MAX_EVENT_OFFSET = 1_000_000
 
 
 def utc_now() -> datetime:
@@ -1258,7 +1259,7 @@ async def list_task_history(
 ) -> TaskHistoryResponse:
     if limit < 1 or limit > MAX_EVENT_PAGE_SIZE:
         raise CompanyError("Некорректный размер страницы", status_code=422)
-    if offset < 0:
+    if offset < 0 or offset > MAX_EVENT_OFFSET:
         raise CompanyError("Некорректное смещение", status_code=422)
     total = int(
         await db.scalar(
@@ -1507,7 +1508,7 @@ async def list_archived_tasks(
         raise PermissionDeniedError()
     if limit < 1 or limit > MAX_EVENT_PAGE_SIZE:
         raise CompanyError("Некорректный размер страницы", status_code=422)
-    if offset < 0:
+    if offset < 0 or offset > MAX_EVENT_OFFSET:
         raise CompanyError("Некорректное смещение", status_code=422)
     base_filters = (
         Board.project_id == project_access.project.id,

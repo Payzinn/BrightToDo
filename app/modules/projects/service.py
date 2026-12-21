@@ -15,7 +15,12 @@ from app.modules.companies.exceptions import (
 from app.modules.companies.invitations import mask_email
 from app.modules.companies.models import Company, CompanyMember, CompanyRole
 from app.modules.companies.permissions import Permission
-from app.modules.companies.service import CompanyAccess, get_company_access
+from app.modules.companies.service import (
+    CompanyAccess,
+    MemberOption,
+    get_company_access,
+    list_company_member_options,
+)
 from app.modules.projects.dependencies import ProjectAccess, build_project_access
 from app.modules.projects.models import Project, ProjectMember
 from app.modules.projects.schemas import (
@@ -24,6 +29,7 @@ from app.modules.projects.schemas import (
     ProjectUpdate,
 )
 from app.modules.realtime.notifications import publish_access_changed
+from app.modules.tasks.models import Task
 from app.modules.users.models import User
 
 DEFAULT_COLUMNS: tuple[tuple[str, bool], ...] = (
@@ -379,6 +385,27 @@ async def list_project_members(
         )
         for project_member, member, user, role in result.all()
     ]
+
+
+async def list_project_participant_members(
+    db: AsyncSession,
+    access: ProjectAccess,
+) -> list[MemberOption]:
+    rows = (
+        await db.execute(
+            select(Task.assignee_member_id, Task.creator_id)
+            .join(Board, Board.id == Task.board_id)
+            .where(Board.project_id == access.project.id)
+        )
+    ).all()
+    assignee_ids = {member_id for member_id, _ in rows if member_id is not None}
+    creator_ids = {user_id for _, user_id in rows if user_id is not None}
+    return await list_company_member_options(
+        db,
+        access.company_access,
+        member_ids=assignee_ids,
+        user_ids=creator_ids,
+    )
 
 
 async def add_project_member(

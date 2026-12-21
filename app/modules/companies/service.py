@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from math import ceil
 
-from sqlalchemy import and_, delete, func, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -119,6 +119,15 @@ class MemberView:
     joined_at: datetime
     is_owner: bool
     is_self: bool
+
+
+@dataclass(frozen=True)
+class MemberOption:
+    id: uuid.UUID
+    user_id: uuid.UUID
+    display_label: str
+    role_name: str = ""
+    is_self: bool = False
 
 
 @dataclass(frozen=True)
@@ -461,6 +470,40 @@ async def list_company_members(
         for member, user, role in rows
     ]
     return Page(items=items, page=current_page, page_size=page_size, total=total)
+
+
+async def list_company_member_options(
+    db: AsyncSession,
+    access: CompanyAccess,
+    *,
+    member_ids: set[uuid.UUID] | None = None,
+    user_ids: set[uuid.UUID] | None = None,
+) -> list[MemberOption]:
+    conditions = []
+    if member_ids:
+        conditions.append(CompanyMember.id.in_(member_ids))
+    if user_ids:
+        conditions.append(CompanyMember.user_id.in_(user_ids))
+    if not conditions:
+        return []
+    result = await db.execute(
+        select(CompanyMember, User)
+        .join(User, User.id == CompanyMember.user_id)
+        .where(
+            CompanyMember.company_id == access.company.id,
+            or_(*conditions),
+        )
+        .order_by(CompanyMember.joined_at, CompanyMember.id)
+    )
+    return [
+        MemberOption(
+            id=member.id,
+            user_id=user.id,
+            display_label=user.display_name or mask_email(user.email),
+            is_self=user.id == access.member.user_id,
+        )
+        for member, user in result.all()
+    ]
 
 
 async def list_company_roles(db: AsyncSession, company_id: uuid.UUID) -> list[RoleView]:

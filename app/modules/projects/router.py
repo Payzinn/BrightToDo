@@ -40,6 +40,7 @@ from app.modules.projects.service import (
     delete_project,
     list_accessible_projects,
     list_project_members,
+    list_project_participant_members,
     remove_project_member,
     restore_project,
     update_project,
@@ -293,12 +294,20 @@ async def project_page(
     project_members = (
         await list_project_members(db, access) if access.project.visibility == "private" else []
     )
-    members_page = await list_company_members(
-        db,
-        access.company_access,
-        page=1,
-        page_size=200,
-    )
+    if (
+        access.company_access.can(Permission.MEMBER_VIEW.value)
+        or access.can(Permission.TASK_ASSIGN.value)
+        or access.can(Permission.PROJECT_EDIT.value)
+    ):
+        members_page = await list_company_members(
+            db,
+            access.company_access,
+            page=1,
+            page_size=200,
+        )
+        company_members = members_page.items
+    else:
+        company_members = await list_project_participant_members(db, access)
     nav_context = await build_sidebar_context(
         db,
         current_user,
@@ -315,13 +324,13 @@ async def project_page(
             "project": access.project,
             "board": board,
             "project_members": project_members,
-            "company_members": members_page.items,
+            "company_members": company_members,
             "can_edit_project": access.can(Permission.PROJECT_EDIT.value),
             "can_delete_project": access.can(Permission.PROJECT_DELETE.value),
             "can_create_task": access.can(Permission.TASK_CREATE.value),
             "can_assign_task": access.can(Permission.TASK_ASSIGN.value),
             "can_manage_members": access.can(Permission.PROJECT_EDIT.value),
-            "page_data": _project_page_data(project, access, board, members_page.items),
+            "page_data": _project_page_data(project, access, board, company_members),
             "priority_labels": PRIORITY_LABELS,
             **nav_context,
         },

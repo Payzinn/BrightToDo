@@ -1,3 +1,4 @@
+import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -18,7 +19,10 @@ from app.db.session import get_session
 from app.modules.auth.dependencies import ApiCsrf, CurrentUser
 from app.modules.companies.exceptions import CompanyError, PermissionDeniedError
 from app.modules.companies.permissions import Permission
-from app.modules.companies.service import list_company_members
+from app.modules.companies.service import (
+    list_company_member_options,
+    list_company_members,
+)
 from app.modules.projects.dependencies import ProjectAccessDep
 from app.modules.tasks.dependencies import TaskAccessDep
 from app.modules.tasks.schemas import (
@@ -34,6 +38,7 @@ from app.modules.tasks.schemas import (
     TaskUpdate,
 )
 from app.modules.tasks.service import (
+    MAX_EVENT_OFFSET,
     archive_task,
     assign_task,
     create_task,
@@ -319,11 +324,12 @@ async def task_page(
     if not task_access.can(Permission.TASK_VIEW.value):
         raise PermissionDeniedError()
     history_page_raw = request.query_params.get("history_page", "1")
+    page_size = 10
     try:
         history_page = max(1, int(history_page_raw))
     except ValueError:
         history_page = 1
-    page_size = 10
+    history_page = min(history_page, MAX_EVENT_OFFSET // page_size + 1)
     history = await list_task_history(
         db,
         task_access,
@@ -335,16 +341,37 @@ async def task_page(
         (column for column in columns if column.id == task_access.task.column_id),
         None,
     )
-    members_page = await list_company_members(
-        db,
-        task_access.project_access.company_access,
-        page=1,
-        page_size=200,
-    )
+    if task_access.can(Permission.MEMBER_VIEW.value) or task_access.can(
+        Permission.TASK_ASSIGN.value
+    ):
+        members_page = await list_company_members(
+            db,
+            task_access.project_access.company_access,
+            page=1,
+            page_size=200,
+        )
+        members = members_page.items
+    else:
+        referenced_member_ids: set[uuid.UUID] = set()
+        if task_access.task.assignee_member_id is not None:
+            referenced_member_ids.add(task_access.task.assignee_member_id)
+        for event in history.items:
+            raw_value = event.changes.get("assignee_member_id")
+            if raw_value:
+                try:
+                    referenced_member_ids.add(uuid.UUID(str(raw_value)))
+                except ValueError:
+                    continue
+        members = await list_company_member_options(
+            db,
+            task_access.project_access.company_access,
+            member_ids=referenced_member_ids,
+            user_ids={task_access.task.creator_id},
+        )
     assignee_label = next(
         (
             member.display_label
-            for member in members_page.items
+            for member in members
             if member.id == task_access.task.assignee_member_id
         ),
         None,
@@ -352,7 +379,7 @@ async def task_page(
     creator_label = next(
         (
             member.display_label
-            for member in members_page.items
+            for member in members
             if member.user_id == task_access.task.creator_id
         ),
         None,
@@ -369,7 +396,7 @@ async def task_page(
         current_project_id=task_access.project_access.project.id,
     )
     columns_by_id = {str(column.id): column.name for column in columns}
-    members_by_id = {str(member.id): member.display_label for member in members_page.items}
+    members_by_id = {str(member.id): member.display_label for member in members}
     history_entries = [
         {
             "event": event,
@@ -403,7 +430,7 @@ async def task_page(
                 1,
                 (history.total + page_size - 1) // page_size,
             ),
-            "company_members": members_page.items,
+            "company_members": members,
             "can_edit": task_access.can(Permission.TASK_EDIT.value),
             "can_assign": task_access.can(Permission.TASK_ASSIGN.value),
             "can_delete": task_access.can(Permission.TASK_DELETE.value),
