@@ -45,8 +45,12 @@ from app.modules.companies.invitations import INVITATION_COOKIE_NAME
 from app.modules.companies.service import (
     InvitationDetails,
     get_invitation_details,
-    list_user_companies,
     register_user_with_invitation,
+)
+from app.modules.dashboard.service import (
+    load_dashboard_data,
+    normalize_dashboard_filter,
+    parse_dashboard_page,
 )
 from app.modules.users.models import User
 
@@ -543,12 +547,20 @@ async def _render_dashboard(
     current_user: User,
     db: AsyncSession,
     *,
+    filter_name: str | None = None,
+    page: int = 1,
     errors: list[str] | None = None,
     status_code: int = 200,
     force_new_csrf: bool = False,
     display_name_value: str | None = None,
+    profile_open: bool = False,
 ) -> Response:
-    companies = await list_user_companies(db, current_user.id)
+    data = await load_dashboard_data(
+        db,
+        current_user,
+        filter_name=filter_name,
+        page=page,
+    )
     success_message = next(
         (
             message
@@ -560,18 +572,32 @@ async def _render_dashboard(
     nav_context = await build_sidebar_context(
         db,
         current_user,
-        companies=companies,
+        companies=data.companies,
         active="dashboard",
         lazy_companies=True,
     )
     context: dict[str, object] = {
         "current_user": current_user,
-        "companies": companies,
+        "companies": data.companies,
+        "projects": data.projects,
+        "task_projects": data.task_projects,
+        "counts": data.counts,
+        "task_page": data.task_page,
+        "filter_name": data.filter_name,
+        "filter_label": data.filter_label,
+        "filter_empty_message": data.filter_empty_message,
+        "primary_filters": data.primary_filters,
+        "week_filter": data.week_filter,
+        "project_create_company": data.project_create_company,
+        "company_fallback_url": data.company_fallback_url,
+        "today": data.today,
+        "today_label": data.today_label,
         "errors": errors or [],
         "success_message": success_message,
         "display_name_value": (
             current_user.display_name or "" if display_name_value is None else display_name_value
         ),
+        "profile_dialog_open": bool(profile_open or errors),
         **nav_context,
     }
     return _render_page(
@@ -591,7 +617,14 @@ async def dashboard_page(
 ) -> Response:
     if current_user is None:
         return _redirect("/login")
-    return await _render_dashboard(request, current_user, db)
+    return await _render_dashboard(
+        request,
+        current_user,
+        db,
+        filter_name=normalize_dashboard_filter(request.query_params.get("filter")),
+        page=parse_dashboard_page(request.query_params.get("page")),
+        profile_open=request.query_params.get("profile") == "1",
+    )
 
 
 @router.post("/dashboard/profile")
@@ -611,6 +644,7 @@ async def update_profile(
             status_code=403,
             force_new_csrf=True,
             display_name_value=display_name_value,
+            profile_open=True,
         )
     try:
         data = DisplayNameUpdate.model_validate(
@@ -624,6 +658,7 @@ async def update_profile(
             errors=_validation_messages(error),
             status_code=400,
             display_name_value=display_name_value,
+            profile_open=True,
         )
     user = await db.get(User, current_user.id)
     if user is None:

@@ -1,8 +1,9 @@
 import { initProjectBoard } from "./board.js";
+import { initDashboard } from "./dashboard.js";
 import {
     initCopyButtons,
     initFloatingMenus,
-    initProfileEditor,
+    initProfileDialog,
     initProjectDialogs,
     initSidebar,
 } from "./ui.js";
@@ -11,10 +12,11 @@ function initApp() {
     document.body.classList.add("js-ready");
     initSidebar();
     initFloatingMenus();
-    initProfileEditor();
+    initProfileDialog();
     initProjectDialogs();
     initCopyButtons();
     initProjectBoard();
+    initDashboard();
 }
 
 if (document.readyState === "loading") {

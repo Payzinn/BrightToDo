@@ -13,13 +13,14 @@
     {% if show_sidebar %}
         <link rel="stylesheet" href="{{ url_for('static', path='css/layout.css') }}">
         <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}">
+        {% block app_styles %}{% endblock %}
         <script type="module" src="{{ url_for('static', path='js/main.js') }}"></script>
     {% else %}
         <link rel="stylesheet" href="{{ url_for('static', path='css/auth.css') }}">
         <script type="module" src="{{ url_for('static', path='js/auth.js') }}"></script>
     {% endif %}
 </head>
-<body class="{% if show_sidebar %}app-body{% else %}auth-body{% endif %}" data-page="{{ page_name|default('') }}">
+<body class="{% if show_sidebar %}app-body{% else %}auth-body{% endif %}" data-page="{{ page_name|default('') }}" data-account-id="{{ current_user.id if current_user is defined and current_user else '' }}">
     {% if show_sidebar %}
         <a class="skip-link" href="#main-content">Перейти к содержимому</a>
         <div class="app-shell" data-app-shell>

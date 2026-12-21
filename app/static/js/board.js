@@ -2870,4 +2870,21 @@ export function initProjectBoard() {
 
     renderBoard();
     startRealtime();
+
+    const pageParams = new URLSearchParams(window.location.search);
+    if (pageParams.get("create_task") === "1") {
+        const createTrigger =
+            workspace?.querySelector(".project-bar-actions [data-open-create-task]") ||
+            boardEl.querySelector("[data-open-create-task]");
+        if (createTrigger instanceof HTMLElement) {
+            taskUI.openCreateTask(createTrigger.dataset.columnId || null, createTrigger);
+        }
+        pageParams.delete("create_task");
+        const search = pageParams.toString();
+        window.history.replaceState(
+            null,
+            "",
+            `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`,
+        );
+    }
 }

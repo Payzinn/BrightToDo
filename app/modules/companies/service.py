@@ -210,15 +210,16 @@ async def load_company_role_permissions_map(
     return {role_id: frozenset(values) for role_id, values in grouped.items()}
 
 
-def _effective_permissions(
-    company: Company,
+def effective_permissions(
+    *,
+    company_owner_id: uuid.UUID,
     user_id: uuid.UUID,
-    role: CompanyRole,
+    role_system_key: str | None,
     role_permissions: frozenset[str],
 ) -> frozenset[str]:
-    if company.owner_id == user_id:
+    if company_owner_id == user_id:
         return ALL_PERMISSIONS
-    if role.system_key == "owner":
+    if role_system_key == "owner":
         return frozenset()
     return role_permissions
 
@@ -269,7 +270,12 @@ async def get_company_access(
         company=company,
         member=member,
         role=role,
-        permissions=_effective_permissions(company, user_id, role, role_permissions),
+        permissions=effective_permissions(
+            company_owner_id=company.owner_id,
+            user_id=user_id,
+            role_system_key=role.system_key,
+            role_permissions=role_permissions,
+        ),
     )
 
 

@@ -1,129 +1,3 @@
-/* ---------- Dashboard ---------- */
-
-.dashboard-header {
-    margin-bottom: 16px;
-}
-
-.dashboard-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(250px, 310px);
-    gap: 20px;
-    align-items: start;
-}
-
-.dashboard-profile {
-    padding: 16px;
-}
-
-.profile-summary {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 10px;
-}
-
-.profile-summary h2 {
-    margin-bottom: 4px;
-}
-
-.profile-name {
-    margin: 0 0 2px;
-    font-weight: 600;
-    overflow-wrap: anywhere;
-}
-
-.profile-email {
-    margin: 0;
-    overflow-wrap: anywhere;
-}
-
-.profile-editor {
-    margin-top: 12px;
-    padding-top: 12px;
-    border-top: 1px solid var(--color-border);
-}
-
-.profile-editor > summary {
-    list-style: none;
-    display: inline-flex;
-    width: auto;
-}
-
-.profile-editor > summary::-webkit-details-marker {
-    display: none;
-}
-
-.profile-editor[open] > summary {
-    margin-bottom: 10px;
-}
-
-.company-grid {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-    gap: 12px;
-}
-
-.company-card {
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 14px;
-    background: var(--color-surface);
-    border: 1px solid var(--color-border);
-    border-radius: 12px;
-    box-shadow: var(--shadow-card);
-}
-
-.company-card-link {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    color: var(--color-text);
-    transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
-}
-
-.company-card-link:hover {
-    color: var(--color-text);
-    border-color: var(--color-primary);
-    box-shadow: 0 6px 18px rgb(79 70 229 / 10%);
-}
-
-.company-card-head {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-width: 0;
-}
-
-.company-card-title {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-}
-
-.company-card-name {
-    font-weight: 700;
-    font-size: 1rem;
-    overflow-wrap: anywhere;
-}
-
-.company-role-label {
-    font-size: 0.82rem;
-    color: var(--color-text-secondary);
-}
-
-.company-card-arrow {
-    font-size: 1.2rem;
-    color: var(--color-primary);
-    flex: 0 0 auto;
-}
-
 /* ---------- Company ---------- */
 
 .company-header {
@@ -1671,14 +1545,9 @@ dialog.modal[open] {
         grid-column: 1;
         grid-row: auto;
     }
-
-    .dashboard-layout {
-        grid-template-columns: minmax(0, 1fr) minmax(230px, 280px);
-    }
 }
 
 @media (max-width: 1023px) {
-    .dashboard-layout,
     .task-layout {
         grid-template-columns: minmax(0, 1fr);
     }
@@ -1946,10 +1815,6 @@ dialog.modal[open] {
         right: 10px;
         bottom: 10px;
         width: calc(100vw - 20px);
-    }
-
-    .company-card-link {
-        min-height: 64px;
     }
 }
 

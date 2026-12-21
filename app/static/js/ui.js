@@ -753,27 +753,59 @@ export function initFloatingMenus() {
     });
 }
 
-export function initProfileEditor() {
-    const editor = document.querySelector(".profile-editor");
-    if (!(editor instanceof HTMLDetailsElement)) {
+export function initProfileDialog() {
+    const dialog = document.getElementById("profile");
+    if (!(dialog instanceof HTMLDialogElement)) {
         return;
     }
-    const openFromHash = () => {
-        if (window.location.hash !== "#profile") {
+    const input = dialog.querySelector("#display_name");
+    const cleanProfileUrl = () => {
+        const url = new URL(window.location.href);
+        const pathname = url.pathname === "/dashboard/profile" ? "/dashboard" : url.pathname;
+        if (url.searchParams.has("profile")) {
+            url.searchParams.delete("profile");
+            const search = url.searchParams.toString();
+            window.history.replaceState(null, "", `${pathname}${search ? `?${search}` : ""}`);
             return;
         }
-        editor.open = true;
-        editor.scrollIntoView({ block: "start" });
-        window.requestAnimationFrame(() => {
-            const input = editor.querySelector("input:not([type='hidden'])");
-            if (input instanceof HTMLElement) {
-                input.focus({ preventScroll: true });
-            }
-        });
+        if (url.pathname === "/dashboard/profile" || window.location.hash === "#profile") {
+            window.history.replaceState(null, "", `${pathname}${url.search}`);
+        }
     };
-    openFromHash();
-    window.addEventListener("hashchange", openFromHash);
-    window.addEventListener("load", openFromHash, { once: true });
+    const closeProfile = () => {
+        closeDialog(dialog);
+        cleanProfileUrl();
+    };
+    bindModal(dialog, { onRequestClose: closeProfile });
+    for (const close of dialog.querySelectorAll("[data-profile-cancel]")) {
+        close.addEventListener("click", (event) => {
+            event.preventDefault();
+            closeProfile();
+        });
+    }
+    const openProfile = () => {
+        const focusTarget = input instanceof HTMLElement ? input : null;
+        if (dialog.open) {
+            dialog.close();
+        }
+        openDialog(dialog, { focus: focusTarget });
+    };
+    const openFromLocation = () => {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get("profile") === "1" || window.location.hash === "#profile") {
+            openProfile();
+        }
+    };
+    if (dialog.open) {
+        window.requestAnimationFrame(openProfile);
+    } else {
+        openFromLocation();
+    }
+    window.addEventListener("hashchange", () => {
+        if (window.location.hash === "#profile" && !dialog.open) {
+            openProfile();
+        }
+    });
 }
 
 export function initProjectDialogs() {

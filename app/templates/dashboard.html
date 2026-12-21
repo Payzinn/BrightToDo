@@ -2,99 +2,293 @@
 
 {% block title %}Личный кабинет — BrightToDo{% endblock %}
 
+{% block app_styles %}
+    <link rel="stylesheet" href="{{ url_for('static', path='css/dashboard.css') }}">
+{% endblock %}
+
 {% block content %}
-<div class="page-header dashboard-header">
-    <div>
-        <p class="eyebrow">Личный кабинет</p>
+{% macro company_item(company) %}
+    <li>
+        <a class="dashboard-company" href="/companies/{{ company.id }}">
+            <span class="avatar dashboard-company-avatar" aria-hidden="true">{{ company.name[:1]|upper }}</span>
+            <span class="dashboard-company-text">
+                <span class="dashboard-company-name">{{ company.name }}</span>
+                <span class="dashboard-company-role">{{ company.role_name }}</span>
+            </span>
+            <span class="dashboard-company-arrow" aria-hidden="true">→</span>
+        </a>
+    </li>
+{% endmacro %}
+
+<header class="dashboard-header">
+    <div class="dashboard-greeting">
         <h1>Здравствуйте, {{ current_user.display_name or "пользователь" }}!</h1>
-        <p class="lead">Выберите компанию, чтобы перейти к проектам и задачам.</p>
+        <p class="dashboard-date"><time datetime="{{ today.isoformat() }}">{{ today_label }}</time></p>
     </div>
-    <div class="page-header-actions">
-        <a class="button" href="/companies/new">+ Создать компанию</a>
-    </div>
-</div>
+    {% if companies %}
+        <div class="page-header-actions dashboard-header-actions">
+            {% if task_projects|length == 1 %}
+                <a class="button dashboard-new-task" href="/projects/{{ task_projects[0].id }}?create_task=1">Новая задача</a>
+            {% elif task_projects|length > 1 %}
+                <details class="menu dashboard-create-menu">
+                    <summary class="button dashboard-new-task">Новая задача</summary>
+                    <div class="menu-popover dashboard-create-panel">
+                        <p class="dashboard-create-caption">Выберите проект</p>
+                        <ul class="dashboard-create-list">
+                            {% for project in task_projects %}
+                                <li>
+                                    <a class="menu-item dashboard-create-link" href="/projects/{{ project.id }}?create_task=1">{{ project.name }}</a>
+                                </li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+                </details>
+            {% elif not projects %}
+                {% if project_create_company %}
+                    <a class="button dashboard-create-project" href="/companies/{{ project_create_company.id }}/projects/new">Создать проект</a>
+                {% elif company_fallback_url %}
+                    <a class="button button-secondary dashboard-go-company" href="{{ company_fallback_url }}">Перейти в компанию</a>
+                {% endif %}
+            {% endif %}
+        </div>
+    {% endif %}
+</header>
 
 {% if success_message %}
     <div class="alert alert-success" role="status">{{ success_message }}</div>
 {% endif %}
 
-{% if errors %}
-    <div class="alert alert-error" role="alert">
-        <ul>
-            {% for error in errors %}
-                <li>{{ error }}</li>
-            {% endfor %}
-        </ul>
-    </div>
-{% endif %}
-
-<div class="dashboard-layout">
-    <section class="dashboard-companies" aria-labelledby="companies-title">
-        <div class="section-header">
-            <div>
-                <h2 id="companies-title">Компании</h2>
-                <p class="muted">Всего компаний: {{ companies|length }}</p>
-            </div>
-        </div>
-        {% if companies %}
-            <ul class="company-grid">
-                {% for company in companies %}
-                    <li>
-                        <a class="company-card company-card-link" href="/companies/{{ company.id }}">
-                            <span class="company-card-head">
-                                <span class="company-avatar company-avatar-large" aria-hidden="true">{{ company.name[:1]|upper }}</span>
-                                <span class="company-card-title">
-                                    <span class="company-card-name">{{ company.name }}</span>
-                                    <span class="company-role-label">{{ company.role_name }}</span>
-                                </span>
-                            </span>
-                            <span class="company-card-arrow" aria-hidden="true">→</span>
-                        </a>
-                    </li>
-                {% endfor %}
-            </ul>
-        {% else %}
-            <div class="card panel empty-state">
-                <div class="empty-icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false">
-                        <path d="M4 21V8l8-5 8 5v13M9 21v-6h6v6M8 11h.01M12 11h.01M16 11h.01M8 14h.01M16 14h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                </div>
-                <h3>Компаний пока нет</h3>
-                <p class="muted">Вы пока не состоите ни в одной компании. Создайте первую компанию, чтобы пригласить участников и завести проекты.</p>
-            </div>
-        {% endif %}
+{% if companies %}
+    <section class="dashboard-stats" aria-label="Показатели задач" data-dashboard-stats>
+        <a class="dashboard-stat dashboard-stat-active{% if filter_name == "active" %} is-active{% endif %}" href="/dashboard?filter=active"{% if filter_name == "active" %} aria-current="true"{% endif %}>
+            <span class="dashboard-stat-value">{{ counts.active }}</span>
+            <span class="dashboard-stat-label">Мои задачи</span>
+        </a>
+        <a class="dashboard-stat dashboard-stat-today{% if filter_name == "today" %} is-active{% endif %}" href="/dashboard?filter=today"{% if filter_name == "today" %} aria-current="true"{% endif %}>
+            <span class="dashboard-stat-value">{{ counts.today }}</span>
+            <span class="dashboard-stat-label">На сегодня</span>
+        </a>
+        <a class="dashboard-stat dashboard-stat-overdue{% if filter_name == "overdue" %} is-active{% endif %}" href="/dashboard?filter=overdue"{% if filter_name == "overdue" %} aria-current="true"{% endif %}>
+            <span class="dashboard-stat-value">{{ counts.overdue }}</span>
+            <span class="dashboard-stat-label">Просрочено</span>
+        </a>
+        <a class="dashboard-stat dashboard-stat-week{% if filter_name == "week" %} is-active{% endif %}" href="/dashboard?filter=week"{% if filter_name == "week" %} aria-current="true"{% endif %}>
+            <span class="dashboard-stat-value">{{ counts.week }}</span>
+            <span class="dashboard-stat-label">Выполнено за неделю</span>
+        </a>
     </section>
 
-    <aside class="dashboard-profile card panel">
-        <div class="profile-summary">
-            <div>
-                <h2>Профиль</h2>
-                <p class="profile-name">{{ current_user.display_name or "Имя не указано" }}</p>
-                <p class="muted profile-email">{{ current_user.email }}</p>
-            </div>
-            <span class="avatar" aria-hidden="true">{{ (current_user.display_name or current_user.email or "П")[:1]|upper }}</span>
-        </div>
-        <details class="profile-editor" id="profile" {% if errors %}open{% endif %}>
-            <summary class="button button-secondary button-small profile-edit-toggle">Редактировать</summary>
-            <form class="form form-compact" method="post" action="/dashboard/profile">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <div class="field">
-                    <label for="display_name">Изменить имя</label>
-                    <input
-                        id="display_name"
-                        name="display_name"
-                        type="text"
-                        maxlength="50"
-                        autocomplete="name"
-                        value="{{ display_name_value }}"
-                        placeholder="Как вас показывать другим участникам"
-                        required
-                    >
+    <div class="dashboard-layout">
+        <section class="card panel dashboard-tasks" id="tasks" aria-labelledby="dashboard-tasks-title">
+            <div class="section-header dashboard-section-head">
+                <div>
+                    <h2 id="dashboard-tasks-title">Задачи</h2>
+                    <p class="muted dashboard-tasks-meta">
+                        {{ filter_label }}{% if task_page.total %} · всего {{ task_page.total }}{% endif %}
+                    </p>
                 </div>
-                <button class="button" type="submit">Сохранить имя</button>
-            </form>
-        </details>
-    </aside>
-</div>
+                <a class="dashboard-week-link{% if week_filter.active %} is-active{% endif %}" href="{{ week_filter.href }}"{% if week_filter.active %} aria-current="page"{% endif %}>{{ week_filter.label }}</a>
+            </div>
+
+            <nav class="dashboard-filters" aria-label="Фильтры задач">
+                {% for item in primary_filters %}
+                    <a class="dashboard-filter{% if item.active %} is-active{% endif %}" href="{{ item.href }}"{% if item.active %} aria-current="page"{% endif %}>{{ item.label }}</a>
+                {% endfor %}
+            </nav>
+
+            {% if task_page.items %}
+                {% set completed_view = filter_name in ("completed", "week") %}
+                <table class="dashboard-tasks-table">
+                    <caption class="sr-only">{{ filter_label }}: задачи</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">Задача</th>
+                            <th scope="col">Проект</th>
+                            <th scope="col">Приоритет</th>
+                            <th scope="col">{{ "Завершено" if completed_view else "Срок" }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for task in task_page.items %}
+                            <tr class="dashboard-task-row">
+                                <td class="dashboard-task-title-cell" data-label="Задача">
+                                    <a class="dashboard-task-link" href="/tasks/{{ task.id }}">{{ task.title }}</a>
+                                </td>
+                                <td class="dashboard-task-project-cell" data-label="Проект">
+                                    <a class="dashboard-project-link" href="/projects/{{ task.project_id }}">{{ task.project_name }}</a>
+                                    <span class="dashboard-task-company">{{ task.company_name }}</span>
+                                </td>
+                                <td class="dashboard-task-priority-cell" data-label="Приоритет">
+                                    <span class="badge dashboard-priority dashboard-priority-{{ task.priority }}">{{ task.priority_label }}</span>
+                                </td>
+                                <td class="dashboard-task-date-cell" data-label="{{ 'Завершено' if completed_view else 'Срок' }}">
+                                    {% if completed_view %}
+                                        <span class="dashboard-completed-at">{{ task.completed_at_label }}</span>
+                                    {% elif task.due_date %}
+                                        <span class="dashboard-due-date">{{ task.due_date_label }}</span>
+                                        {% if task.due_state == "overdue" %}
+                                            <span class="dashboard-due-state is-overdue">Просрочено</span>
+                                        {% elif task.due_state == "today" %}
+                                            <span class="dashboard-due-state is-today">Сегодня</span>
+                                        {% endif %}
+                                    {% else %}
+                                        <span class="dashboard-due-date is-empty">Без срока</span>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            {% else %}
+                <div class="empty-state empty-state-compact dashboard-tasks-empty">
+                    <p class="muted">{{ filter_empty_message }}</p>
+                </div>
+            {% endif %}
+
+            {% if task_page.total_pages > 1 %}
+                <nav class="pagination dashboard-pagination" aria-label="Страницы задач">
+                    {% if task_page.has_previous %}
+                        <a class="button button-secondary button-small" href="/dashboard?filter={{ filter_name }}&page={{ task_page.page - 1 }}#tasks" rel="prev">← Назад</a>
+                    {% endif %}
+                    <span>Страница {{ task_page.page }} из {{ task_page.total_pages }}</span>
+                    {% if task_page.has_next %}
+                        <a class="button button-secondary button-small" href="/dashboard?filter={{ filter_name }}&page={{ task_page.page + 1 }}#tasks" rel="next">Вперёд →</a>
+                    {% endif %}
+                </nav>
+            {% endif %}
+        </section>
+
+        <section class="card panel dashboard-recent" id="recent-projects" aria-labelledby="recent-projects-title" data-recent-projects>
+            <div class="section-header dashboard-section-head">
+                <h2 id="recent-projects-title">Недавние проекты</h2>
+            </div>
+            {% if projects %}
+                <p class="muted dashboard-recent-empty" data-recent-projects-empty>Открывайте проекты — здесь появятся до пяти последних.</p>
+                <ul class="dashboard-recent-list" data-recent-projects-list hidden></ul>
+                <noscript>
+                    <p class="muted">Без JavaScript история не сохраняется. Доступные проекты:</p>
+                    <ul class="dashboard-recent-list">
+                        {% for project in projects[:5] %}
+                            <li><a class="dashboard-recent-link" href="/projects/{{ project.id }}">{{ project.name }}</a></li>
+                        {% endfor %}
+                    </ul>
+                    {% if projects|length > 5 %}
+                        <p class="muted">И ещё проектов: {{ projects|length - 5 }}</p>
+                    {% endif %}
+                </noscript>
+            {% else %}
+                <div class="dashboard-empty-note">
+                    <p class="muted">
+                        {% if project_create_company %}
+                            В ваших компаниях пока нет доступных проектов. Создайте первый проект, чтобы планировать задачи.
+                        {% else %}
+                            В ваших компаниях пока нет доступных проектов. Попросите владельца или администратора открыть доступ к проектам.
+                        {% endif %}
+                    </p>
+                    {% if project_create_company %}
+                        <a class="button button-secondary button-small" href="/companies/{{ project_create_company.id }}/projects/new">Создать проект</a>
+                    {% elif company_fallback_url %}
+                        <a class="button button-secondary button-small" href="{{ company_fallback_url }}">Перейти в компанию</a>
+                    {% endif %}
+                </div>
+            {% endif %}
+            <template data-project-catalog>
+                {% for project in projects %}
+                    <a href="/projects/{{ project.id }}" data-project-id="{{ project.id }}" data-project-name="{{ project.name }}">{{ project.name }}</a>
+                {% endfor %}
+            </template>
+        </section>
+
+        <section class="card panel dashboard-companies" id="my-companies" aria-labelledby="dashboard-companies-title">
+            <div class="section-header dashboard-section-head">
+                <div>
+                    <h2 id="dashboard-companies-title">Мои компании</h2>
+                    <p class="muted dashboard-companies-meta">Компаний: {{ companies|length }}</p>
+                </div>
+                <a class="button button-secondary button-small dashboard-add-company" href="/companies/new">Создать компанию</a>
+            </div>
+            <ul class="dashboard-company-list">
+                {% for company in companies[:5] %}
+                    {{ company_item(company) }}
+                {% endfor %}
+            </ul>
+            {% if companies|length > 5 %}
+                <details class="dashboard-more-companies">
+                    <summary class="link-button dashboard-more-toggle">Ещё компаний: {{ companies|length - 5 }}</summary>
+                    <ul class="dashboard-company-list dashboard-company-list-more">
+                        {% for company in companies[5:] %}
+                            {{ company_item(company) }}
+                        {% endfor %}
+                    </ul>
+                </details>
+            {% endif %}
+        </section>
+    </div>
+{% else %}
+    <section class="card panel dashboard-welcome">
+        <div class="empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" focusable="false">
+                <path d="M4 21V8l8-5 8 5v13M9 21v-6h6v6M8 11h.01M12 11h.01M16 11h.01M8 14h.01M16 14h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+        </div>
+        <h2>Добро пожаловать в BrightToDo!</h2>
+        <p class="muted">Компаний пока нет. Создайте первую компанию, чтобы пригласить участников и завести проекты.</p>
+        <a class="button" href="/companies/new">Создать компанию</a>
+    </section>
+{% endif %}
+
+<dialog class="modal profile-dialog" id="profile" aria-labelledby="profile-title"{% if profile_dialog_open %} open{% endif %}>
+    <form class="modal-card profile-card" method="post" action="/dashboard/profile">
+        <header class="modal-header profile-header">
+            <div class="profile-identity">
+                <span class="avatar profile-avatar" aria-hidden="true">{{ (current_user.display_name or current_user.email or "П")[:1]|upper }}</span>
+                <div>
+                    <p class="eyebrow">Учётная запись</p>
+                    <h2 id="profile-title">Профиль</h2>
+                </div>
+            </div>
+            <a class="icon-button profile-close" href="/dashboard" data-profile-cancel aria-label="Закрыть профиль">×</a>
+        </header>
+        <div class="modal-body profile-body">
+            <dl class="profile-details">
+                <div class="profile-detail">
+                    <dt>Имя</dt>
+                    <dd class="profile-detail-name">{{ current_user.display_name or "Имя не указано" }}</dd>
+                </div>
+                <div class="profile-detail">
+                    <dt>Email</dt>
+                    <dd class="profile-detail-email">{{ current_user.email }}</dd>
+                </div>
+            </dl>
+            {% if errors %}
+                <div class="alert alert-error" id="profile-error" role="alert">
+                    <ul>
+                        {% for error in errors %}
+                            <li>{{ error }}</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            {% endif %}
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <div class="field">
+                <label for="display_name">Имя</label>
+                <input
+                    id="display_name"
+                    name="display_name"
+                    type="text"
+                    maxlength="50"
+                    autocomplete="name"
+                    value="{{ display_name_value }}"
+                    placeholder="Как вас показывать другим участникам"
+                    required
+                    {% if errors %}aria-invalid="true" aria-describedby="profile-error"{% endif %}
+                >
+            </div>
+        </div>
+        <footer class="modal-footer profile-footer">
+            <a class="button button-secondary" href="/dashboard" data-profile-cancel>Отмена</a>
+            <button class="button" type="submit">Сохранить</button>
+        </footer>
+    </form>
+</dialog>
 {% endblock %}
