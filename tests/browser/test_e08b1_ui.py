@@ -242,19 +242,27 @@ def test_sidebar_collapse_company_switcher_profile_and_logout(
 
         trigger.click()
         page.locator("[data-profile-edit-link]").click()
-        page.wait_for_url("**/dashboard#profile")
+        page.wait_for_url("**/dashboard?profile=1#profile")
         page.wait_for_load_state("networkidle")
         editor = page.locator("#profile")
         page.wait_for_function("() => document.querySelector('#profile')?.open === true")
-        assert editor.evaluate("d => d.open")
+        assert editor.evaluate("d => d.open && d instanceof HTMLDialogElement")
         page.wait_for_function("() => document.activeElement?.id === 'display_name'")
         assert page.evaluate(
             "() => document.activeElement === document.querySelector('#profile #display_name')"
         )
+        assert page.locator("#profile").get_attribute("aria-labelledby") == "profile-title"
+        assert workspace.owner_email in editor.inner_text()
+        assert editor.locator("button[type='submit']").inner_text() == "Сохранить"
+        assert editor.locator("[data-profile-cancel]").count() == 2
+        page.keyboard.press("Escape")
+        page.wait_for_function("() => !document.querySelector('#profile')?.open")
+        assert page.url.endswith("/dashboard")
         assert page.locator(".logout-form").get_attribute("method").lower() == "post"
         assert page.locator(".logout-form").get_attribute("action") == "/logout"
         assert page.locator(".logout-form input[name='csrf_token']").count() == 1
 
+        trigger = page.locator("[data-user-menu-trigger]")
         trigger.click()
         page.locator(".sidebar-logout").click()
         page.wait_for_url("**/login")
